@@ -8,7 +8,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.dialects.postgresql import insert
 
 from .config import database_url
-from .inventory_model import assets, components, customers, environments, projects, version_evidence
+from .inventory_model import assets, components, customers, environments, projects, service_assets, services, version_evidence
 from .local_identity import CUSTOMER_A, CUSTOMER_B
 
 
@@ -36,6 +36,14 @@ def main():
             connection.execute(insert(assets).values(
                 id=asset_id, environment_id=environment_id, customer_id=CUSTOMER_A,
                 name="예시 서비스 서버", asset_key="example-host",
+            ).on_conflict_do_nothing())
+            service_id = uuid5(environment_id, "example-service")
+            connection.execute(insert(services).values(
+                id=service_id, environment_id=environment_id, customer_id=CUSTOMER_A,
+                name="예시 서비스", slug="example-service",
+            ).on_conflict_do_nothing())
+            connection.execute(insert(service_assets).values(
+                customer_id=CUSTOMER_A, environment_id=environment_id, service_id=service_id, asset_id=asset_id,
             ).on_conflict_do_nothing())
             component_id = uuid5(asset_id, "example-service")
             connection.execute(insert(components).values(

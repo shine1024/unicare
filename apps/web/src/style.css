@@ -19,9 +19,46 @@
   background: #f0f6f5;
 }
 
+.app-layout {
+  display: grid;
+  grid-template-columns: 15rem minmax(0, 1fr);
+  min-height: 100vh;
+}
+
+.app-sidebar {
+  background: #173c39;
+  color: #fff;
+  padding: 1.5rem 1rem;
+}
+
+.app-brand {
+  display: inline-block;
+  margin: 0 .5rem 1.5rem;
+  font-size: 1.45rem;
+  font-weight: 700;
+}
+
+.app-sidebar nav {
+  display: grid;
+  gap: .35rem;
+}
+
+.app-sidebar nav a {
+  padding: .65rem .75rem;
+  border-radius: .5rem;
+  color: #deece9;
+}
+
+.app-sidebar nav a:hover,
+.app-sidebar nav a[aria-current="page"] {
+  background: #2b554f;
+  color: white;
+}
+
 main {
-  width: min(72rem, calc(100% - 2rem));
+  width: min(78rem, calc(100% - 3rem));
   margin: 2rem auto;
+  align-content: start;
   display: grid;
   gap: 1rem;
 }
@@ -42,4 +79,14 @@ main > section:first-of-type button {
   border-radius: .375rem;
   color: white;
   background: #175d53;
+}
+
+
+@media (max-width: 720px) {
+  .app-layout { grid-template-columns: 1fr; }
+  .app-sidebar { padding: .75rem; }
+  .app-brand { margin-bottom: .5rem; }
+  .app-sidebar nav { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .app-sidebar nav a { padding: .45rem .5rem; font-size: .875rem; }
+  main { width: calc(100% - 1.5rem); margin: 1rem auto; }
 }

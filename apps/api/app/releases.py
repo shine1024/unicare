@@ -151,3 +151,19 @@ def deploy(id: UUID, body: Rehearsal, actor: Identity = Depends(identity), db=De
     emit(db, scope, f"deployment.{state}", record["id"],
          {"mode": approval.mode, "environment_id": str(id), "digest": release.digest})
     return record
+
+
+@router.get("/projects/{id}/synthetic-releases")
+def list_releases(id: UUID, actor: Identity = Depends(identity), db=Depends(transaction)):
+    table = model.releases
+    statement = select(table.c.id, table.c.commit_sha, table.c.digest, table.c.created_at)
+    rows = db.execute(statement.filter_by(**project_scope(db, id, actor)).order_by(table.c.created_at.desc()).limit(100))
+    return {"items": [dict(row) for row in rows.mappings()]}
+
+
+@router.get("/projects/{id}/synthetic-deployments")
+def list_deployments(id: UUID, actor: Identity = Depends(identity), db=Depends(transaction)):
+    table = model.deployments
+    rows = db.execute(select(table).filter_by(**project_scope(db, id, actor))
+                      .order_by(table.c.created_at.desc()).limit(100))
+    return {"items": [dict(row) for row in rows.mappings()]}

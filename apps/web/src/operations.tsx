@@ -26,7 +26,7 @@ async function request<T>(token: string, path: string, init: RequestInit = {}) {
   return {data: result as T, tag: response.headers.get('ETag') ?? ''}
 }
 
-export function Operations({token, project}: {token: string; project: string}) {
+export function Operations({token, project, section}: {token: string; project: string; section: 'risk' | 'contacts' | 'voc'}) {
   const [contacts, setContacts] = useState<{key: string; value: Contact}[]>([])
   const [etag, setEtag] = useState('')
   const [risks, setRisks] = useState<Risk[]>([])
@@ -71,7 +71,7 @@ export function Operations({token, project}: {token: string; project: string}) {
 
   return <div className="grid gap-5 border-t border-slate-200 pt-4">
     <p role="status">{status}</p>
-    <div className="grid gap-2">
+    {section === 'risk' && <div className="grid gap-2">
       <h3 className="font-semibold">기술 리스크</h3>
       <div><Button disabled={busy} onClick={() => perform(async () => {
         await request(token, `${prefix}/risks/evaluate`, {method: 'POST'}); await refresh()
@@ -79,8 +79,8 @@ export function Operations({token, project}: {token: string; project: string}) {
       <ul className="grid gap-1">{risks.map(risk => <li key={risk.id}>
         {risk.kind.toUpperCase()} · {stateLabel[risk.status]} · {risk.reason}
       </li>)}</ul>
-    </div>
-    <form className="grid gap-2" onSubmit={event => {
+    </div>}
+    {section === 'contacts' && <form className="grid gap-2" onSubmit={event => {
       event.preventDefault()
       void perform(async () => {
         const saved = await request<{rows: Contact[]}>(token, `${prefix}/contacts`, {
@@ -108,7 +108,8 @@ export function Operations({token, project}: {token: string; project: string}) {
         <Button type="button" variant="outline" onClick={() => setContacts(rows => [...rows, {key: crypto.randomUUID(), value: blank()}])}>담당자 추가</Button>
         <Button type="submit" disabled={busy || !etag}>저장</Button>
       </div>
-    </form>
+    </form>}
+    {section === 'voc' && <>
     <form className="grid gap-2" onSubmit={event => {
       event.preventDefault()
       const form = event.currentTarget
@@ -144,5 +145,6 @@ export function Operations({token, project}: {token: string; project: string}) {
         <p>{item.effect}</p><p>{item.risk}</p><p>{item.acceptance}</p>
       </li>)}</ul>
     </div>
+    </>}
   </div>
 }

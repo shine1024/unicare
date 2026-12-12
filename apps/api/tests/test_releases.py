@@ -82,3 +82,10 @@ async def test_synthetic_deployment_approval_failure_and_rollback(monkeypatch):
             ).values(expires_at=datetime.now(UTC) - timedelta(minutes=1)))
             assert str(db.scalar(select(deployment_targets.c.release_id))) == first["id"]
         assert (await apply(second, expired)).status_code == 409
+
+        listed = await api.get(f"projects/{PROJECT}/synthetic-releases")
+        assert listed.status_code == 200
+        assert len(listed.json()["items"]) == 3
+        assert all("artifact" not in candidate for candidate in listed.json()["items"])
+        history = await api.get(f"projects/{PROJECT}/synthetic-deployments")
+        assert [entry["state"] for entry in history.json()["items"]] == ["applied", "restored", "applied", "applied"]

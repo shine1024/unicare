@@ -92,6 +92,9 @@ async def test_inventory_scope_and_constraints(monkeypatch):
                 service_id=UUID(service), asset_id=UUID(asset_b),
             ))
         assert foreign_key_error.value.orig.sqlstate == "23503"
+        attached = await client.get(f"services/{service}/assets", headers=a)
+        assert [item["id"] for item in attached.json()["items"]] == [asset_a]
+        assert (await client.get(f"services/{service}/assets", headers=credentials("CUSTOMER_B"))).status_code == 404
 
         version_path = f"assets/{asset_a}/versions"
         now = datetime.now(UTC)

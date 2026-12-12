@@ -6,9 +6,13 @@ import {
   useReactTable,
 } from '@tanstack/react-table'
 
+import type { Section } from './navigation'
 import { Operations } from './operations'
 import { Button } from './components/ui/button'
 
+type Approval = { id: string; subject_hash: string; dispatch_state: string; job_id: string | null }
+type Deployment = { id: string; state: string; release_id: string; environment_id: string; created_at: string }
+type Release = { id: string; commit_sha: string; digest: string; created_at: string }
 type Entity = { id: string; name: string }
 type Evidence = { id: string; raw_version: string; source: string; observed_at: string }
 type Version = { state: 'current' | 'conflicting' | 'stale' | 'missing'; evidence: Evidence[] }
@@ -91,12 +95,13 @@ function ScopeSelect({ label, options, value, onChange }: {
   )
 }
 
-export function Inventory() {
+export function Inventory({ section }: {section: Section}) {
   const [token, setToken] = useState('')
   const [draft, setDraft] = useState('')
   const [customer, setCustomer] = useState('')
   const [project, setProject] = useState('')
   const [environment, setEnvironment] = useState('')
+  const [service, setService] = useState('')
   const [asset, setAsset] = useState('')
   const [refresh, setRefresh] = useState(0)
   const [uploadStatus, setUploadStatus] = useState('')
@@ -104,10 +109,14 @@ export function Inventory() {
   const customers = useList<Entity>(token, 'customers')
   const projects = useList<Entity>(token, customer && `customers/${customer}/projects`)
   const environments = useList<Entity>(token, project && `projects/${project}/environments`)
-  const assets = useList<Entity>(token, environment && `environments/${environment}/assets`)
+  const services = useList<Entity>(token, environment && `environments/${environment}/services`)
+  const assets = useList<Entity>(token, service ? `services/${service}/assets` : environment && `environments/${environment}/assets`)
+  const approvals = useList<Approval>(token, section === 'approvals' && project ? `projects/${project}/development-approvals` : '')
+  const releases = useList<Release>(token, section === 'releases' && project ? `projects/${project}/synthetic-releases` : '')
+  const deployments = useList<Deployment>(token, section === 'releases' && project ? `projects/${project}/synthetic-deployments` : '')
   const components = useList<Entity>(token, customer && `customers/${customer}/components`, refresh)
   const versions = useList<VersionEntry>(token, asset && `assets/${asset}/versions`, refresh)
-  const error = [customers, projects, environments, assets, components, versions].find(result => result.error)?.error
+  const error = [customers, projects, environments, services, assets, components, versions, approvals, releases, deployments].find(result => result.error)?.error
   const names = new Map(components.rows.map(component => [component.id, component.name]))
   const rows = versions.rows.flatMap(entry => entry.installations.flatMap(installation =>
     Object.entries(installation.versions).map(([kind, version]) => ({
@@ -121,12 +130,12 @@ export function Inventory() {
   const table = useReactTable({ data: rows, columns, getCoreRowModel: getCoreRowModel() })
 
   return (
-    <section className="grid gap-4" aria-labelledby="inventory">
-      <h2 id="inventory">자산 버전</h2>
+    <section className="grid gap-4" aria-labelledby="scope">
+      <h2 id="scope">조회 범위</h2>
       <form className="flex flex-wrap items-end gap-2" onSubmit={event => {
         event.preventDefault()
         setToken(draft.trim())
-        setCustomer(''); setProject(''); setEnvironment(''); setAsset('')
+        setCustomer(''); setProject(''); setEnvironment(''); setService(''); setAsset('')
       }}>
         <label className="grid gap-1 text-sm">
           로컬 개발 토큰
@@ -135,16 +144,18 @@ export function Inventory() {
         </label>
         <Button type="submit">연결</Button>
       </form>
-      <div className="grid gap-2 sm:grid-cols-4">
+      {token && <div className="grid gap-2 sm:grid-cols-5">
         <ScopeSelect label="고객사" options={customers.rows} value={customer}
-          onChange={id => { setCustomer(id); setProject(''); setEnvironment(''); setAsset('') }} />
+          onChange={id => { setCustomer(id); setProject(''); setEnvironment(''); setService(''); setAsset('') }} />
         <ScopeSelect label="프로젝트" options={projects.rows} value={project}
-          onChange={id => { setProject(id); setEnvironment(''); setAsset('') }} />
+          onChange={id => { setProject(id); setEnvironment(''); setService(''); setAsset('') }} />
         <ScopeSelect label="환경" options={environments.rows} value={environment}
-          onChange={id => { setEnvironment(id); setAsset('') }} />
+          onChange={id => { setEnvironment(id); setService(''); setAsset('') }} />
+        <ScopeSelect label="서비스" options={services.rows} value={service}
+          onChange={id => { setService(id); setAsset('') }} />
         <ScopeSelect label="자산" options={assets.rows} value={asset} onChange={setAsset} />
-      </div>
-      {token && <form className="flex flex-wrap items-end gap-2" onSubmit={async event => {
+      </div>}
+      {section === 'collect' && token && <form className="flex flex-wrap items-end gap-2" onSubmit={async event => {
         event.preventDefault()
         const form = event.currentTarget
         const file = new FormData(form).get('snapshot')
@@ -177,10 +188,37 @@ export function Inventory() {
         <Button type="submit" disabled={uploading}>가져오기</Button>
         <p role="status">{uploadStatus}</p>
       </form>}
-      {project && token && <Operations key={JSON.stringify([token, project])} token={token} project={project} />}
+      {!token && <p>로컬 개발 토큰으로 연결하면 고객사 데이터를 조회할 수 있습니다.</p>}
+      {token && !project && !['overview', 'inventory', 'collect'].includes(section)
+        && <p>먼저 고객사와 프로젝트를 선택하세요.</p>}
+      {project && token && (section === 'risk' || section === 'contacts' || section === 'voc')
+        && <Operations key={JSON.stringify([token, project])} token={token} project={project} section={section} />}
+      {section === 'approvals' && project && <>
+        <h2>개발 승인 이력</h2>
+        {!approvals.rows.length && !error && <p>등록된 승인 기록이 없습니다.</p>}
+        <ul className="grid gap-2">{approvals.rows.map(item => <li key={item.id} className="break-all">
+          <strong>{item.dispatch_state}</strong> · 승인 {item.id}
+          <p>명세 SHA-256 {item.subject_hash}</p>
+          {item.job_id && <p>작업 {item.job_id}</p>}
+        </li>)}</ul>
+      </>}
+      {section === 'releases' && project && <>
+        <h2>로컬 릴리스 이력</h2>
+        {!releases.rows.length && !error && <p>등록된 리허설 릴리스가 없습니다.</p>}
+        <ul className="grid gap-2">{releases.rows.map(item => <li key={item.id} className="break-all">
+          <time dateTime={item.created_at}>{new Date(item.created_at).toLocaleString('ko-KR')}</time>
+          <p>커밋 {item.commit_sha}</p><p>SHA-256 {item.digest}</p>
+        </li>)}</ul>
+        <h2>배포 리허설 이력</h2>
+        {!deployments.rows.length && !error && <p>등록된 배포 리허설이 없습니다.</p>}
+        <ul className="grid gap-2">{deployments.rows.map(item => <li key={item.id} className="break-all">
+          <time dateTime={item.created_at}>{new Date(item.created_at).toLocaleString('ko-KR')}</time>
+          <p>상태 {item.state} · 릴리스 {item.release_id}</p><p>환경 {item.environment_id}</p>
+        </li>)}</ul>
+      </>}
       {error && <p role="alert">{error}</p>}
-      {asset && !error && !rows.length && <p role="status">표시할 버전 근거가 없습니다.</p>}
-      {!!rows.length && (
+      {section === 'inventory' && asset && !error && !rows.length && <p role="status">표시할 버전 근거가 없습니다.</p>}
+      {section === 'inventory' && !!rows.length && (
         <div className="overflow-x-auto">
           <table className="w-full text-left text-sm">
             <thead>{table.getHeaderGroups().map(group => (

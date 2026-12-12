@@ -148,3 +148,23 @@ def bind_asset(id: UUID, asset_id: UUID, actor: Identity = Depends(identity), co
         service_id=id, asset_id=asset_id,
     ).on_conflict_do_nothing())
     return Response(status_code=204)
+
+
+@router.get("/services/{id}/assets")
+def service_assets(
+    id: UUID, limit: int = Query(50, ge=1, le=200), cursor: str | None = Query(None, max_length=22),
+    actor: Identity = Depends(identity), connection=Depends(transaction),
+):
+    service = lookup(connection, model.services, id, actor)
+    relation = model.service_assets
+    stmt = select(model.assets).join(relation, relation.c.asset_id == model.assets.c.id).where(
+        relation.c.customer_id == service.customer_id, relation.c.service_id == id,
+    ).order_by(model.assets.c.id).limit(limit + 1)
+    after = decode_cursor(cursor)
+    if after is not None:
+        stmt = stmt.where(model.assets.c.id > after)
+    rows = connection.execute(stmt).mappings().all()
+    return {
+        "items": [dict(row) for row in rows[:limit]],
+        "next_cursor": encode_cursor(rows[limit - 1].id) if len(rows) > limit else None,
+    }
