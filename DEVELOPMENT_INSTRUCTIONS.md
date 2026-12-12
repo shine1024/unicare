@@ -100,3 +100,30 @@ npm --prefix apps/web run dev -- --host 127.0.0.1
 3. **P4-03** — 배포 승인 및 가짜 배포기, 실패 조정, 이전 digest 복구와 감사 기록을 구현한다. 제품 운영 방식과 파일럿 보안 조건을 결정 기록에 갱신한다. Redis/Celery는 큐 지연과 분산 필요가 측정되면 별도 변경으로 도입한다.
 
 **완료** T08~10. 이 작업의 대상은 로컬과 가짜 시스템이다. 운영 적용은 별도 승인 절차로 다룬다.
+
+## P1 로컬 검증 절차
+
+P0 준비를 완료한 뒤 활성화한 Python 환경에서 최신 마이그레이션을 적용한다. 로컬 전용 테스트 인증이 필요하다. 테스트 인증 토큰은 실행 셸에서만 생성하며 파일에 저장하지 않는다.
+
+```sh
+python -m alembic upgrade head
+export UNICARE_LOCAL_AUTH=1
+export UNICARE_LOCAL_TOKEN_CUSTOMER_A="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
+python -m apps.api.app.seed_local
+python -m uvicorn apps.api.app.main:app --host 127.0.0.1 --port 8000
+```
+
+다른 터미널에서 `npm --prefix apps/web ci`, `npm --prefix apps/web run dev -- --host 127.0.0.1`을 실행한다. 화면에 로컬 토큰을 입력한 뒤 가상 고객 A → 가상 프로젝트 → 테스트 환경 → 예시 서비스 서버를 선택한다. 합성 데이터의 여섯 가지 버전 근거와 설치·실행 불일치를 확인할 수 있다. 위 셸의 토큰은 프로세스를 기동하기 전에 확인해 로컬 화면에서만 사용한다.
+
+Go 1.26 환경에서 수동 수집 파일을 만든다. 개인 키와 스냅샷은 저장소 밖의 임시 디렉터리에 보관한다. 로컬 공개키 등록은 로컬 인증과 loopback DB를 요구한다.
+
+```sh
+export UNICARE_LOCAL_AUTH=1
+demo_dir="$(mktemp -d)"
+(cd collectors && go run ./cmd/collector keygen --key "$demo_dir/key" --public "$demo_dir/public")
+key_id="local-$(basename "$demo_dir")"
+python -m apps.api.app.register_local_key collector "$key_id" d5a087ed-a3bd-4ad7-87fa-f907489352ae "$demo_dir/public"
+(cd collectors && go run ./cmd/collector collect --fixture ../examples/snapshot-payload.json --key "$demo_dir/key" --key-id "$key_id" --out "$demo_dir/snapshot.json")
+```
+
+화면의 **서명된 Collector 파일**에 위 JSON을 가져온다. 동일 파일은 다시 적재되지 않는다. 상주 Agent를 시험할 때는 별도 키 쌍을 `agent` 모드로 등록하고 `go run ./cmd/agent --fixture ../examples/snapshot-payload.json --key … --key-id … --spool …`를 collectors에서 실행한다. Agent와 Collector는 현재 합성 Probe를 사용한다. 실제 OS 탐지 Probe·서비스 등록·키 배포는 고객 환경 검증 시 확정한다.

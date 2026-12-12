@@ -1,12 +1,17 @@
 """Run with UNICARE_TEST_DATABASE_URL set to a migrated disposable database."""
 
 import os
+import json
+from base64 import b64encode
+
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 import httpx
 import pytest
 from sqlalchemy import insert
 from sqlalchemy.exc import IntegrityError
-from uuid import UUID
+from datetime import UTC, datetime, timedelta
+from uuid import UUID, uuid4
 
 from apps.api.app import inventory_model as model
 from apps.api.app.local_identity import CUSTOMER_A, CUSTOMER_B
@@ -55,7 +60,7 @@ async def test_inventory_scope_and_constraints(monkeypatch):
         assert (await client.post(
             "customers", headers=credentials("CUSTOMER_A"), json={"name": "C", "slug": "c"},
         )).status_code == 403
-        data = {"name": "Inventory Test", "slug": "inventory-test"}
+        data = {"name": "Inventory Test", "slug": f"inventory-test-{uuid4().hex}"}
         project_a = await create(f"customers/{CUSTOMER_A}/projects", data, "CUSTOMER_A")
         project_b = await create(f"customers/{CUSTOMER_B}/projects", data, "CUSTOMER_B")
         a = credentials("CUSTOMER_A")
@@ -72,9 +77,9 @@ async def test_inventory_scope_and_constraints(monkeypatch):
         asset_b = await create(
             f"environments/{env_b}/assets", {"name": "B", "asset_key": "b"}, "CUSTOMER_B",
         )
-        await create(
+        component = await create(
             f"customers/{CUSTOMER_A}/components",
-            {"name": "Synthetic package", "package_key": "pkg:generic/example"}, "CUSTOMER_A",
+            {"name": "Synthetic package", "package_key": f"pkg:generic/example-{uuid4().hex}"}, "CUSTOMER_A",
         )
         for _ in range(2):
             assert (await client.put(f"services/{service}/assets/{asset_a}", headers=a)).status_code == 204
@@ -87,3 +92,78 @@ async def test_inventory_scope_and_constraints(monkeypatch):
                 service_id=UUID(service), asset_id=UUID(asset_b),
             ))
         assert foreign_key_error.value.orig.sqlstate == "23503"
+
+        version_path = f"assets/{asset_a}/versions"
+        now = datetime.now(UTC)
+        base = {"component_id": component, "instance_key": "fixture", "source": "fixture:source"}
+
+        async def add(kind, value, observed_at):
+            return await client.post(version_path, headers=a, json={
+                **base, "kind": kind, "raw_version": value,
+                "observed_at": observed_at.isoformat(),
+            })
+
+        assert (await add("installed", "1.2.0", now)).status_code == 201
+        assert (await add("installed", "1.2.0", now)).status_code == 200
+        assert (await add("installed", "0.9.0", now - timedelta(hours=1))).status_code == 201
+        assert (await add("running", "1.2.0", now)).status_code == 201
+        assert (await add("running", "1.3.0", now)).status_code == 201
+        assert (await add("standard", "1.4.0", now - timedelta(days=9))).status_code == 201
+        response = await client.get(version_path, headers=a)
+        assert response.status_code == 200, response.text
+        versions = response.json()["items"][0]["installations"][0]["versions"]
+        assert len(versions) == 6
+        assert versions["installed"]["evidence"][0]["raw_version"] == "1.2.0"
+        assert len(versions["installed"]["evidence"]) == 1
+        history = await client.get(f"{version_path}/history", headers=a, params={
+            "component_id": component, "instance_key": "fixture", "type": "installed",
+        })
+        assert history.status_code == 200
+        assert [entry["raw_version"] for entry in history.json()["items"]] == ["1.2.0", "0.9.0"]
+        assert versions["running"]["state"] == "conflicting"
+        assert versions["standard"]["state"] == "stale"
+        assert versions["deployed"]["state"] == "missing"
+        assert (await client.get(version_path, headers=credentials("CUSTOMER_B"))).status_code == 404
+
+        private = Ed25519PrivateKey.generate()
+        key_id = uuid4().hex
+        with app.state.engine.begin() as db:
+            db.execute(insert(model.collector_identities).values(
+                key_id=key_id, customer_id=CUSTOMER_A, environment_id=UUID(env_a),
+                asset_id=UUID(asset_a), public_key=private.public_key().public_bytes_raw(),
+                mode="collector",
+            ))
+
+        payload = {
+            "snapshot_id": str(uuid4()), "customer_id": str(CUSTOMER_A),
+            "environment_id": env_a, "asset_id": asset_a, "observed_at": now.isoformat(),
+            "mode": "collector", "observations": [{
+                "component_key": f"pkg:generic/snapshot-{uuid4().hex}",
+                "instance_key": "fixture", "version_type": "installed",
+                "raw_version": "1.0.0", "source": "fixture:offline",
+            }], "probe_errors": [],
+        }
+        endpoint = "inventory/snapshots"
+
+        def signed(values):
+            raw = json.dumps(values).encode()
+            return {
+                "schema_version": 1, "key_id": key_id,
+                "payload_b64": b64encode(raw).decode(),
+                "signature_b64": b64encode(private.sign(raw)).decode(),
+            }
+
+        valid = signed(payload)
+        assert (await client.post(endpoint, json=valid)).status_code == 401
+        assert (await client.post(endpoint, json=valid, headers=credentials("CUSTOMER_B"))).status_code == 404
+        assert (await client.post(endpoint, json={**valid, "signature_b64": "AA=="}, headers=a)).status_code == 403
+        assert (await client.post(endpoint, json=signed({**payload, "mode": "agent"}))).status_code == 403
+        assert (await client.post(endpoint, json=valid, headers=a)).status_code == 201
+        assert (await client.post(endpoint, json=valid, headers=a)).status_code == 200
+        assert (await client.post(endpoint, json=signed({**payload, "probe_errors": ["partial"]}), headers=a)).status_code == 409
+        assert (await client.post(endpoint, content=b"0" * 1_000_001, headers=a)).status_code == 413
+        with app.state.engine.begin() as db:
+            db.execute(model.collector_identities.update().where(
+                model.collector_identities.c.key_id == key_id
+            ).values(revoked_at=now))
+        assert (await client.post(endpoint, json=valid, headers=a)).status_code == 403

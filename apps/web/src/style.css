@@ -1,3 +1,18 @@
+@import "tailwindcss";
+
+@theme {
+  --color-primary: #175d53;
+  --color-primary-foreground: white;
+  --color-ring: #175d53;
+  --color-background: white;
+  --color-input: #c8dcd7;
+  --color-accent: #e0f0ed;
+  --color-accent-foreground: #172b32;
+  --color-secondary: #e0f0ed;
+  --color-secondary-foreground: #172b32;
+  --color-destructive: #a62232;
+}
+
 :root {
   font-family: system-ui, sans-serif;
   color: #172b32;
@@ -5,25 +20,26 @@
 }
 
 main {
-  width: min(32rem, calc(100% - 2rem));
-  margin: 12vh auto 0;
+  width: min(72rem, calc(100% - 2rem));
+  margin: 2rem auto;
+  display: grid;
+  gap: 1rem;
 }
 
+h1 { font-size: 2rem; font-weight: 650; }
+h2 { font-size: 1.125rem; font-weight: 650; }
+
 section {
-  padding: 1.5rem;
+  padding: 1.25rem;
   background: white;
   border: 1px solid #c8dcd7;
   border-radius: 0.75rem;
 }
 
-h2 { margin-top: 0; }
-
-button {
-  font: inherit;
+main > section:first-of-type button {
+  margin-top: .5rem;
+  padding: .25rem .75rem;
+  border-radius: .375rem;
   color: white;
   background: #175d53;
-  border: 0;
-  border-radius: 0.4rem;
-  padding: 0.5rem 0.8rem;
-  cursor: pointer;
 }

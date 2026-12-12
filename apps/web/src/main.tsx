@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
+import { Inventory } from './inventory'
 import './style.css'
 
 function App() {
@@ -38,6 +39,7 @@ function App() {
           다시 확인
         </button>
       </section>
+      <Inventory />
     </main>
   )
 }

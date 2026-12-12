@@ -8,6 +8,8 @@ from sqlalchemy.exc import SQLAlchemyError
 from .config import database_url
 from .inventory import router as inventory_router
 from .inventory_errors import install_inventory_errors
+from .snapshots import router as snapshots_router
+from .versions import router as versions_router
 
 
 @asynccontextmanager
@@ -30,6 +32,8 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="UniCARE", lifespan=lifespan)
 app.include_router(inventory_router)
+app.include_router(versions_router)
+app.include_router(snapshots_router)
 install_inventory_errors(app)
 
 

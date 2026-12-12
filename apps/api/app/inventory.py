@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import insert, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, OperationalError
 
 from . import inventory_model as model
 from .local_identity import Identity, identity
@@ -35,8 +35,11 @@ def transaction(request: Request):
     engine = request.app.state.engine
     if engine is None:
         raise HTTPException(503, detail="database_unavailable")
-    with engine.begin() as connection:
-        yield connection
+    try:
+        with engine.begin() as connection:
+            yield connection
+    except OperationalError as exc:
+        raise HTTPException(503, detail="database_unavailable") from exc
 
 
 def lookup(connection, table, id, actor):
@@ -60,18 +63,31 @@ def create(connection, table, values):
         raise
 
 
+def encode_cursor(id):
+    return urlsafe_b64encode(id.bytes).decode().rstrip("=")
+
+
+def decode_cursor(cursor):
+    if cursor is None:
+        return None
+    try:
+        id = UUID(bytes=urlsafe_b64decode(cursor + "=="))
+        if encode_cursor(id) != cursor:
+            raise ValueError("Non-canonical cursor")
+        return id
+    except (Error, ValueError) as exc:
+        raise HTTPException(422, detail="invalid_cursor") from exc
+
+
 def page(connection, table, filters, limit, cursor):
     stmt = select(table).filter_by(**filters).order_by(table.c.id).limit(limit + 1)
-    if cursor:
-        try:
-            after = UUID(bytes=urlsafe_b64decode(cursor + "=="))
-        except (Error, ValueError) as exc:
-            raise HTTPException(422, detail="invalid_cursor") from exc
+    after = decode_cursor(cursor)
+    if after is not None:
         stmt = stmt.where(table.c.id > after)
     rows = connection.execute(stmt).mappings().all()
     next_cursor = None
     if len(rows) > limit:
-        next_cursor = urlsafe_b64encode(rows[limit - 1].id.bytes).decode().rstrip("=")
+        next_cursor = encode_cursor(rows[limit - 1].id)
     return {"items": [dict(row) for row in rows[:limit]], "next_cursor": next_cursor}
 
 

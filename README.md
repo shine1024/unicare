@@ -2,7 +2,7 @@
 
 고객사별 기술환경과 버전 근거를 관리하고, 운영 리스크와 VOC를 추적하며, 승인된 개선을 개발·검증·배포로 연결한다.
 
-**첫 진입점**은 [DEVELOPMENT_INSTRUCTIONS.md](DEVELOPMENT_INSTRUCTIONS.md)다. Codex는 [AGENTS.md](AGENTS.md)를 읽고, Claude Code는 [CLAUDE.md](CLAUDE.md)를 통해 같은 지침을 읽는다. 이 패키지에는 설계 계약, 로컬 PostgreSQL 설정, 합성 입력 예시, 패키지 검증 스크립트가 들어 있다. 애플리케이션 구현은 P0부터 시작한다.
+**첫 진입점**은 [DEVELOPMENT_INSTRUCTIONS.md](DEVELOPMENT_INSTRUCTIONS.md)다. Codex는 [AGENTS.md](AGENTS.md)를 읽고, Claude Code는 [CLAUDE.md](CLAUDE.md)를 통해 같은 지침을 읽는다. 이 패키지에는 설계 계약, 로컬 PostgreSQL 설정, 합성 입력 예시, 패키지 검증 스크립트가 들어 있다. P0 기반과 P1 인벤토리·합성 수집 흐름은 구현되어 있다. 로컬 검증은 개발 지시서의 P1 로컬 검증 절차를 따른다.
 
 | 확인할 내용 | 문서 |
 |---|---|

@@ -1,9 +1,12 @@
+import { fileURLToPath, URL } from 'node:url'
+import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vite'
 
 const proxy = {
+  '/api/v1': 'http://127.0.0.1:8000',
   '/healthz': 'http://127.0.0.1:8000',
   '/readyz': 'http://127.0.0.1:8000',
 }
 
-export default defineConfig({ plugins: [react()], server: { proxy }, preview: { proxy } })
+export default defineConfig({ plugins: [react(), tailwindcss()], resolve: { alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) } }, server: { proxy }, preview: { proxy } })

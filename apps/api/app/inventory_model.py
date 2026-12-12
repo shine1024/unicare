@@ -1,4 +1,5 @@
-from sqlalchemy import Column, ForeignKey, ForeignKeyConstraint, MetaData, String, Table, UniqueConstraint, Uuid
+from sqlalchemy import LargeBinary, func, CheckConstraint, DateTime, Index, Column, ForeignKey, ForeignKeyConstraint, MetaData, String, Table, UniqueConstraint, Uuid
+from sqlalchemy.dialects.postgresql import JSONB
 
 metadata = MetaData()
 
@@ -55,4 +56,59 @@ service_assets = Table(
         ["customer_id", "environment_id", "asset_id"],
         ["assets.customer_id", "assets.environment_id", "assets.id"],
     ),
+)
+
+version_evidence = Table(
+    "version_evidence", metadata,
+    Column("id", Uuid, primary_key=True),
+    Column("customer_id", Uuid, nullable=False),
+    Column("asset_id", Uuid, nullable=False),
+    Column("component_id", Uuid, nullable=False),
+    Column("instance_key", String(80), nullable=False),
+    Column("kind", String(16), nullable=False),
+    Column("raw_version", String(200), nullable=False),
+    Column("source", String(500), nullable=False),
+    Column("observed_at", DateTime(timezone=True), nullable=False),
+    ForeignKeyConstraint(["customer_id", "asset_id"], ["assets.customer_id", "assets.id"]),
+    ForeignKeyConstraint(
+        ["customer_id", "component_id"], ["components.customer_id", "components.id"],
+    ),
+    CheckConstraint(
+        "kind IN ('installed','running','declared','resolved','deployed','standard')",
+        name="ck_version_evidence_kind",
+    ),
+    UniqueConstraint(
+        "customer_id", "asset_id", "component_id", "instance_key",
+        "kind", "observed_at", "raw_version", "source",
+    ),
+)
+
+Index("ix_version_evidence_history", version_evidence.c.customer_id, version_evidence.c.asset_id,
+      version_evidence.c.component_id, version_evidence.c.instance_key,
+      version_evidence.c.kind, version_evidence.c.observed_at.desc())
+
+collector_identities = Table(
+    "collector_identities", metadata,
+    Column("key_id", String(100), primary_key=True),
+    Column("customer_id", Uuid, nullable=False),
+    Column("environment_id", Uuid, nullable=False),
+    Column("asset_id", Uuid, nullable=False),
+    Column("public_key", LargeBinary(32), nullable=False),
+    Column("mode", String(10), nullable=False),
+    CheckConstraint("mode IN ('agent', 'collector')", name="ck_collector_identity_mode"),
+    Column("revoked_at", DateTime(timezone=True)),
+    ForeignKeyConstraint(
+        ["customer_id", "environment_id", "asset_id"],
+        ["assets.customer_id", "assets.environment_id", "assets.id"],
+    ),
+)
+
+snapshots = Table(
+    "snapshots", metadata,
+    Column("customer_id", Uuid, ForeignKey("customers.id"), primary_key=True),
+    Column("id", Uuid, primary_key=True),
+    Column("key_id", String(100), ForeignKey("collector_identities.key_id"), nullable=False),
+    Column("digest", String(64), nullable=False),
+    Column("payload", JSONB, nullable=False),
+    Column("received_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
 )
