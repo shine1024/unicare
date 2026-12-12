@@ -1,5 +1,7 @@
 # 아키텍처
 
+이 문서는 설계 기준을 설명한다. 실제로 연결된 경로와 파일럿 전 남은 작업은 [업무 흐름도와 구현 현황](WORKFLOWS.md)에서 확인한다.
+
 ```mermaid
 flowchart LR
   UI[React 운영 UI] --> API[FastAPI 제품 API]
