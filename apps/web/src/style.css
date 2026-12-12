@@ -1,0 +1,29 @@
+:root {
+  font-family: system-ui, sans-serif;
+  color: #172b32;
+  background: #f0f6f5;
+}
+
+main {
+  width: min(32rem, calc(100% - 2rem));
+  margin: 12vh auto 0;
+}
+
+section {
+  padding: 1.5rem;
+  background: white;
+  border: 1px solid #c8dcd7;
+  border-radius: 0.75rem;
+}
+
+h2 { margin-top: 0; }
+
+button {
+  font: inherit;
+  color: white;
+  background: #175d53;
+  border: 0;
+  border-radius: 0.4rem;
+  padding: 0.5rem 0.8rem;
+  cursor: pointer;
+}

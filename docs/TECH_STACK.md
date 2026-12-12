@@ -20,3 +20,7 @@
 - P0에서 Vite와 TypeScript의 호환 안정 버전, FastAPI 0.x 지원 조합, Node/Python 패치를 기록한다. npm lockfile을 커밋하고 CI에서 `npm ci`를 쓴다. Python은 직접·전이 의존성과 해시를 잠그고 `pip --require-hashes`로 설치한다. Go는 지원 계열 패치와 `go.mod`·`go.sum`을 고정한다.
 - 로컬 DB 예시는 `postgres:17` 태그를 사용한다. CI·파일럿 이미지는 승인된 digest를 명시한다. Forgejo는 설치 시점의 지원 LTS, Jenkins는 LTS와 호환되는 플러그인 조합을 고정한다. Codex·Claude Code는 CLI 정확 버전과 파서 fixture를 같이 고정한다. shadcn/ui 생성 코드는 변경 검토 후 커밋한다.
 - 월 1회 지원 종료와 보안 공지를 확인한다. 중대 패치는 우선 검증한다. 메이저 변경 시 스키마·빌드·CLI 계약·롤백 리허설을 검증한다. 실시간 버전 문자열은 표의 계열 선택과 분리해 관리한다.
+
+## P0 검증 조합
+
+Node 24.24.0, React 19.3.1, Vite 7.3.8, TypeScript 5.9.3, Python 3.13.1, FastAPI 0.168.0, Pydantic 2.14.4, SQLAlchemy 2.0.59, Alembic 1.20.1, psycopg 3.3.10을 사용했다. 직접·전이 버전과 무결성 값은 잠금 파일을 기준으로 확인한다.
