@@ -10,8 +10,8 @@ from tempfile import TemporaryDirectory
 from unicare_workflow.contracts import ApprovedJob
 
 from .db import engine
-from .isolation import docker_fixture
-from .provider_runner import ProviderUnavailable, draft
+from .isolation import docker_fixture, validate_python
+from .provider_runner import ProviderUnavailable, draft, revise_python
 from .state import Conflict, claim, worker_step
 
 
@@ -43,6 +43,36 @@ def approved_repo(job, repositories):
     return repo
 
 
+def output_path(spec):
+    if spec.python_change is not None:
+        return spec.python_change.path
+    filename = "unicare-maintenance-note.txt" if spec.provider else "unicare-orchestrator-fixture.txt"
+    return f"{spec.allowed_paths[0]}{filename}"
+
+
+def verification_digest(cases):
+    canonical = json.dumps(cases, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return hashlib.sha256(canonical.encode()).hexdigest()
+
+
+def generate_python(target, spec, policy):
+    change = spec.python_change
+    verification = policy.get("shared_python_files", {}).get(change.path)
+    if not verification or verification_digest(verification) != change.verification_sha256:
+        raise PolicyError("Approved Python verification policy changed")
+    cases = verification["cases"]
+    if not 2 <= len(cases) <= 30 or set(verification) != {"function", "cases"}:
+        raise PolicyError("Invalid Python verification policy")
+    if not target.is_file() or target.stat().st_size > 8000:
+        raise PolicyError("Approved Python source file is missing or too large")
+    before = target.read_text(encoding="utf-8")
+    content = revise_python(spec.provider, change.task, before)
+    if before == content:
+        raise PolicyError("No source change was proposed")
+    target.write_text(content, encoding="utf-8")
+    return content, verification
+
+
 def synthetic_patch(job, repositories, root, enter_verification):
     repo = approved_repo(job, repositories)
     with TemporaryDirectory(prefix="job-", dir=root) as temporary:
@@ -50,35 +80,42 @@ def synthetic_patch(job, repositories, root, enter_verification):
         git(repo, "worktree", "add", "--detach", str(checkout), job.spec.base_sha)
         try:
             provider = job.spec.provider
-            if job.spec.validation_profile == "maintenance_note":
-                config = repositories[job.spec.repository_id]
-                if provider not in config.get("enabled_providers", []) or not os.environ.get("UNICARE_WORKER_IMAGE"):
+            config = repositories[job.spec.repository_id]
+            image = os.environ.get("UNICARE_WORKER_IMAGE")
+            if job.spec.validation_profile in {"maintenance_note", "python_change"}:
+                if provider not in config.get("enabled_providers", []) or not image:
                     raise PolicyError("Provider or Docker validation policy not enabled")
             elif provider is not None:
                 raise PolicyError("The fixture profile does not use a provider")
-            filename = "unicare-maintenance-note.txt" if provider else "unicare-orchestrator-fixture.txt"
-            relative = f"{job.spec.allowed_paths[0]}{filename}"
+            relative = output_path(job.spec)
             target = checkout / relative
-            if not target.resolve().is_relative_to(checkout) or any(
+            if not target.resolve().is_relative_to(checkout) or target.is_symlink() or any(
                 parent.is_symlink() for parent in target.parents if parent.is_relative_to(checkout)
             ):
                 raise PolicyError("Unsafe worktree path")
-            target.parent.mkdir(parents=True, exist_ok=True)
-            expected = f"UniCARE synthetic change\nApproval: {job.approval_id}\n"
-            image = os.environ.get("UNICARE_WORKER_IMAGE")
-            content = docker_fixture(image, job.approval_id) if image else expected
-            if content != expected:
-                raise PolicyError("Unexpected worker output")
-            if provider:
-                content = draft(provider)
-            try:
-                with target.open("x", encoding="utf-8") as stream:
-                    stream.write(content)
-            except FileExistsError as exc:
-                raise PolicyError("Worker output path already exists") from exc
-            git(checkout, "add", "-N", "--", relative)
+            report = None
+            if job.spec.python_change:
+                content, verification = generate_python(target, job.spec, config)
+            else:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                expected = f"UniCARE synthetic change\nApproval: {job.approval_id}\n"
+                content = docker_fixture(image, job.approval_id) if image else expected
+                if content != expected:
+                    raise PolicyError("Unexpected worker output")
+                if provider:
+                    content = draft(provider)
+                try:
+                    with target.open("x", encoding="utf-8") as stream:
+                        stream.write(content)
+                except FileExistsError as exc:
+                    raise PolicyError("Worker output path already exists") from exc
+                git(checkout, "add", "-N", "--", relative)
             if not enter_verification():
                 return None
+            if job.spec.python_change:
+                report = validate_python(image, content, verification)
+                if report != {"passed": len(verification["cases"]), "total": len(verification["cases"])}:
+                    raise PolicyError("Candidate did not pass the approved Docker tests")
             files = git(checkout, "diff", "--name-only", "-z").decode().split("\0")
             if files != [relative, ""] or git(checkout, "ls-files", "--others", "--exclude-standard", "-z"):
                 raise PolicyError("Unexpected modified paths")
@@ -89,14 +126,15 @@ def synthetic_patch(job, repositories, root, enter_verification):
             return {
                 "adapter": provider or ("docker-fake" if image else "fake"), "changed_files": [relative], "patch": patch.decode(),
                 "patch_sha256": hashlib.sha256(patch).hexdigest(), "verification": "passed",
+                **({"test_report": report} if report is not None else {}),
             }
         finally:
             git(repo, "worktree", "remove", "--force", str(checkout))
 
 
-def run_one(db, repositories, root):
+def run_one(db, repositories, root, job_id=None):
     with db.begin() as connection:
-        row = claim(connection)
+        row = claim(connection, job_id)
     if row is None:
         return None
     id, lease = row["id"], row["lease"]

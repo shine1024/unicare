@@ -157,3 +157,25 @@ def draft_pr(id: UUID, expected_revision: int, db=Depends(connection)):
     except (httpx.HTTPError, ValueError, OSError, KeyError, TypeError) as exc:
         raise HTTPException(503, detail="GitHub review unavailable") from exc
     return public(state_change(db, row, "pr_opened", "reviewer", result={**row["result"], "pull_request": result}))
+
+
+@app.post("/internal/v1/jobs/{id}/run", dependencies=[Depends(authenticate_reviewer)])
+def run_approved_job(id: UUID, request: Request):
+    import json
+    from pathlib import Path
+
+    from .worker import run_one
+
+    db = request.app.state.db
+    try:
+        root = Path(os.environ["UNICARE_ORCHESTRATOR_WORKDIR"]).resolve(strict=True)
+        policy = Path(os.environ["UNICARE_ORCHESTRATOR_REPOSITORIES"]).read_text(encoding="utf-8")
+        repositories = json.loads(policy)
+    except (KeyError, OSError, ValueError) as exc:
+        raise HTTPException(503, detail="Worker configuration unavailable") from exc
+    run_one(db, repositories, root, job_id=id)
+    with db.connect() as connection:
+        row = connection.execute(select(jobs).where(jobs.c.id == id)).mappings().one_or_none()
+        if row is None:
+            raise HTTPException(404, detail="Job not found")
+        return public(row)

@@ -15,7 +15,7 @@ flowchart TD
   OR --> ODB[("Orchestrator PostgreSQL<br/>작업 · 시도 · 감사")]
   OR --> WT["작업별 Git Worktree"]
   WT --> DO["Docker에서 합성 Worker 검증"]
-  OR --> CX["Codex<br/>유지보수 메모 실호출 검증"]
+  OR --> CX["Codex<br/>유지보수 메모·합성 Python 변경 실호출 검증"]
   OR -. "실호출 검증 필요" .-> CL["Claude Code"]
   WT --> LOCAL["로컬 Git 검토 브랜치"]
   LOCAL -.-> GH["GitHub 초안 PR<br/>API 모의 검증"]
@@ -23,7 +23,7 @@ flowchart TD
   OUT -. "처리량이 필요할 때 검토" .-> CEL["Redis · Celery"]
 ```
 
-개인 PC에서는 감독 하에 Worktree와 합성 저장소를 사용할 수 있다. Docker Worker는 별도의 실행 경계를 제공한다. 실제 Codex 호출은 저장소 파일을 전달하지 않는 제한된 메모 작성 프로필로 검증했다. 분석·개발·검증 Agent를 각각 운영하고 병렬로 조율하는 구조는 초기 설계의 목표다.
+개인 PC에서는 감독 하에 Worktree와 합성 저장소를 사용할 수 있다. Docker Worker는 별도의 실행 경계를 제공한다. 실제 Codex 호출은 메모 작성과 합성 Python 파일 한 개를 대상으로 검증했다. 코드 변경은 Docker 함수 테스트를 통과해야 검토·발행할 수 있다. 분석·개발·검증 Agent를 각각 운영하고 병렬로 조율하는 구조는 초기 설계의 목표다.
 
 ## 기술환경 수집부터 위험 확인까지
 
@@ -54,7 +54,7 @@ flowchart LR
   CHECK -->|"승인"| JOB["승인 명세 해시 · 기본 커밋 · 경로 묶기"]
   CHECK -->|"반려"| STOP["종료·기록"]
   JOB --> OR["Orchestrator 작업 접수"]
-  OR --> WORK["작업별 Worktree<br/>메모 생성 또는 합성 변경"]
+  OR --> WORK["작업별 Worktree<br/>메모 생성 또는 검증된 합성 코드 변경"]
   WORK --> VERIFY["허용 경로·patch 검증"]
   VERIFY --> REVIEW{"사람의 결과 검토"}
   REVIEW -->|"통과"| BR["로컬 검토 브랜치 발행"]
@@ -85,7 +85,7 @@ flowchart LR
 | 기술환경 수집 | Go 합성 Agent·Collector, 서명 반입, 중복·변조 검사 | 실제 Windows·Linux Probe와 설치, Git·빌드·배포 원천 수집, 키 운영 |
 | 위험·알림 | 버전 근거 이력, 합성 CVE·EOS·호환성, 담당자별 가짜 발송 | 실제 데이터 공급원, 영향 고객사·변경 감지, 조치 추적, 이메일·Slack·보고서 |
 | 요청·개발 승인 | VOC 상태와 합성 제안, 역할 분리 및 명세 해시 승인 | 실제 운영 지표·VOC로 제안 생성, 화면에서의 승인 실행, 실사용 권한 |
-| 자율개발 | 독립 작업 DB, Worktree, 합성 Docker Worker, Codex 메모 실호출과 로컬 Git 발행 | 분석·개발·검증 Agent의 실제 역할별 작업과 병렬 운영, Claude Code 실호출 |
+| 자율개발 | 독립 작업 DB, Worktree, 합성 Docker Worker, Codex 메모·합성 Python 변경 실호출, Docker 테스트와 로컬 Git 발행 | 분석·개발·검증 Agent의 실제 역할별 작업과 병렬 운영, Claude Code 실호출 |
 | Git·빌드·배포 | GitHub 원격 등록, 초안 PR API 모의 검증, Jenkins 설정, 아카이브 무결성, 가짜 배포·롤백 | 실제 원격 PR·CI·브랜치 보호, 승인된 파일럿과 백업 복원 |
 
 화면의 업무 범위가 바뀌면 이 문서와 [REQUIREMENTS.md](REQUIREMENTS.md)를 함께 검토한다. 실제 연동을 검증하면 관련 업무 행에 검증 범위와 남은 조건을 갱신한다.

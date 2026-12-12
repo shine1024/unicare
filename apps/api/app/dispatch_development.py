@@ -14,11 +14,13 @@ from .config import database_url
 from .operations_model import development_approvals
 
 
-def dispatch_one(db, client, signing_key):
+def dispatch_one(db, client, signing_key, approval_id=None):
     table = development_approvals
     with db.begin() as connection:
-        row = connection.execute(select(table).where(table.c.dispatch_state == "pending")
-                                 .order_by(table.c.created_at).limit(1).with_for_update(skip_locked=True)).mappings().one_or_none()
+        statement = select(table).where(table.c.dispatch_state == "pending")
+        if approval_id is not None:
+            statement = statement.where(table.c.id == approval_id)
+        row = connection.execute(statement.order_by(table.c.created_at).limit(1).with_for_update(skip_locked=True)).mappings().one_or_none()
         if row is None:
             return None
         job = ApprovedJob.model_validate(row["envelope"])
@@ -45,14 +47,19 @@ def dispatch_one(db, client, signing_key):
         return state
 
 
-def main():
+def relay_configuration():
     base = os.environ["UNICARE_ORCHESTRATOR_URL"]
     target = urlparse(base)
     if target.scheme != "http" or target.hostname not in {"127.0.0.1", "::1", "localhost"} or target.username or target.path not in {"", "/"}:
-        raise SystemExit("P3 relay is restricted to the local Orchestrator")
+        raise ValueError("P3 relay is restricted to the local Orchestrator")
     token, signing_key = os.environ["UNICARE_ORCHESTRATOR_TOKEN"], os.environ["UNICARE_WORKFLOW_SIGNING_KEY"]
     if len(token) < 24 or len(signing_key) < 32 or token == signing_key:
-        raise SystemExit("Distinct local relay credentials are required")
+        raise ValueError("Distinct local relay credentials are required")
+    return base, token, signing_key
+
+
+def main():
+    base, token, signing_key = relay_configuration()
     db = create_engine(database_url())
     try:
         with httpx.Client(base_url=base, timeout=3, headers={"Authorization": f"Bearer {token}"}, trust_env=False) as client:

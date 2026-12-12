@@ -16,7 +16,8 @@ from orchestrator.db import jobs
 from orchestrator.main import app, lifespan
 from orchestrator.migrate import migrate
 from orchestrator.state import Conflict, claim, enqueue, recover_expired, worker_step
-from orchestrator.worker import run_one
+from orchestrator.isolation import validate_python
+from orchestrator.worker import verification_digest
 from unicare_workflow.contracts import ApprovedJob, WorkSpec, sign, subject_hash
 
 PROJECT = UUID("ecd83749-2bad-4491-99d3-09ffe71dc063")
@@ -67,14 +68,39 @@ async def test_approval_dispatch_worktree_review_and_recovery(monkeypatch, tmp_p
     base = repository(hq)
     repository(other)
     provider = os.environ.get("UNICARE_TEST_PROVIDER")
+    code_change = os.environ.get("UNICARE_TEST_PYTHON_CHANGE") == "1"
+    source = "def normalize_percent(value):\n    return max(0, value)\n"
+    relative = "apps/api/percent.py"
+    verification = {"function": "normalize_percent", "cases": [
+        {"args": [-5], "result": 0}, {"args": [47], "result": 47},
+        {"args": [100], "result": 100}, {"args": [155], "result": 100},
+    ]}
+    if code_change:
+        assert provider == "codex"
+        assert validate_python(os.environ["UNICARE_WORKER_IMAGE"], source, verification)["passed"] == 3
+        (hq / relative).parent.mkdir(parents=True)
+        (hq / relative).write_text(source, encoding="utf-8")
+        subprocess.run(["git", "-C", str(hq), "add", relative], check=True)
+        subprocess.run(["git", "-C", str(hq), "-c", "user.name=Fixture",
+                        "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false",
+                        "-c", "core.hooksPath=/dev/null", "commit", "-qm", "Synthetic source"],
+                       check=True)
+        base = subprocess.check_output(["git", "-C", str(hq), "rev-parse", "HEAD"]).decode().strip()
     spec = WorkSpec(
         customer_id=CUSTOMER, project_id=PROJECT, base_sha=base,
         repository_id="hq-synthetic", allowed_paths=["apps/api/"],
-        validation_profile="maintenance_note" if provider else "fixture", provider=provider,
+        validation_profile="python_change" if code_change else "maintenance_note" if provider else "fixture",
+        provider=provider,
+        python_change={
+            "path": relative, "task": "Clamp normalize_percent(value) to 0 through 100 inclusive.",
+            "verification_sha256": verification_digest(verification),
+        } if code_change else None,
     )
     bare = tmp_path / "local-publish.git"
     subprocess.run(["git", "init", "-q", "--bare", str(bare)], check=True)
     repositories = {"hq-synthetic": {"path": str(hq), "allowed_paths": ["apps/api/"], "synthetic": True, "publication_path": str(bare), "enabled_providers": [provider] if provider else []}}
+    if code_change:
+        repositories["hq-synthetic"]["shared_python_files"] = {relative: verification}
     import json
     config = tmp_path / "repositories.json"
     config.write_text(json.dumps(repositories))
@@ -116,14 +142,22 @@ async def test_approval_dispatch_worktree_review_and_recovery(monkeypatch, tmp_p
         with httpx.Client(base_url="http://orchestrator", transport=httpx.MockTransport(relay)) as relay_client:
             assert dispatch_one(product.state.engine, relay_client, signing) == "dispatched"
             assert dispatch_one(product.state.engine, relay_client, signing) is None
-        assert run_one(app.state.db, repositories, root) == job_id
+        run_path = f"internal/v1/jobs/{job_id}/run"
+        run_headers = {"Authorization": f"Bearer {workflow_reviewer}"}
+        assert (await controller.post(run_path)).status_code == 403
+        executed = await controller.post(run_path, headers=run_headers)
+        assert executed.status_code == 200 and executed.json()["id"] == str(job_id)
         result = await controller.get(f"internal/v1/jobs/{job_id}")
         assert result.json()["state"] == "awaiting_review"
         assert result.json()["result"]["adapter"] == (provider or ("docker-fake" if os.environ.get("UNICARE_WORKER_IMAGE") else "fake"))
         output = "unicare-maintenance-note.txt" if provider else "unicare-orchestrator-fixture.txt"
-        assert result.json()["result"]["changed_files"] == [f"apps/api/{output}"]
-        assert not list(root.iterdir())
-        assert not (hq / "apps").exists() and not (other / "apps").exists()
+        assert result.json()["result"]["changed_files"] == ([relative] if code_change else [f"apps/api/{output}"])
+        if code_change:
+            assert result.json()["result"]["test_report"] == {"passed": 4, "total": 4}
+            assert (hq / relative).read_text(encoding="utf-8") == source
+        else:
+            assert not (hq / "apps").exists()
+        assert not list(root.iterdir()) and not (other / "apps").exists()
         review_body = {"expected_revision": result.json()["revision"], "accepted": True}
         assert (await controller.post(f"internal/v1/jobs/{job_id}/review", json=review_body)).status_code == 403
         reviewed = await controller.post(

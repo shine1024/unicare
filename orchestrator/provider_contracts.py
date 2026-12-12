@@ -11,7 +11,7 @@ class ProviderResult:
     summary: str
 
 
-def codex_jsonl(stream: str) -> ProviderResult:
+def codex_jsonl(stream: str, limit: int = 1000) -> ProviderResult:
     summary, state = "", None
     for line in stream.splitlines():
         event = json.loads(line)
@@ -24,13 +24,13 @@ def codex_jsonl(stream: str) -> ProviderResult:
             state = "failed"
         elif category == "turn.completed" and state != "failed":
             state = "completed"
-    return ProviderResult("codex", state or "incomplete", summary[:1000])
+    return ProviderResult("codex", state or "incomplete", summary[:limit])
 
 
-def claude_json(payload: str) -> ProviderResult:
+def claude_json(payload: str, limit: int = 1000) -> ProviderResult:
     event = json.loads(payload)
     if event.get("type") != "result":
         return ProviderResult("claude", "incomplete", "")
     if event.get("is_error") is not False or event.get("subtype") != "success":
         return ProviderResult("claude", "failed", "")
-    return ProviderResult("claude", "completed", str(event.get("result", ""))[:1000])
+    return ProviderResult("claude", "completed", str(event.get("result", ""))[:limit])

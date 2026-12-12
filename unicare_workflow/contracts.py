@@ -6,7 +6,14 @@ from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator, model_validator
+
+
+class PythonChange(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    path: str = Field(max_length=120, pattern=r"^(?:[a-zA-Z0-9][a-zA-Z0-9_.-]*/)+[a-zA-Z0-9_]+\.py$")
+    task: str = Field(min_length=10, max_length=800)
+    verification_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
 
 
 class WorkSpec(BaseModel):
@@ -17,9 +24,20 @@ class WorkSpec(BaseModel):
     repository_id: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{0,63}$")
     base_sha: str = Field(pattern=r"^[a-f0-9]{40}$")
     allowed_paths: list[str] = Field(min_length=1, max_length=20)
-    validation_profile: Literal["fixture", "maintenance_note"]
+    validation_profile: Literal["fixture", "maintenance_note", "python_change"]
     provider: Literal["codex", "claude"] | None = None
+    python_change: PythonChange | None = None
     policy_version: Literal[1] = 1
+
+    @model_validator(mode="after")
+    def validate_profile(self):
+        if self.validation_profile == "python_change":
+            change = self.python_change
+            if not self.provider or change is None or not change.path.startswith(tuple(self.allowed_paths)):
+                raise ValueError("Python changes require a provider and one approved source path")
+        elif self.python_change is not None:
+            raise ValueError("Unexpected Python change")
+        return self
 
     @field_validator("allowed_paths")
     @classmethod

@@ -17,9 +17,9 @@ def worker_args(image, name):
     ]
 
 
-def docker_fixture(image, approval_id):
+def docker_request(image, payload):
     name = f"unicare-worker-{uuid4().hex}"
-    request = json.dumps({"approval_id": str(approval_id)}).encode()
+    request = json.dumps(payload, ensure_ascii=False).encode()
     try:
         result = subprocess.run(
             worker_args(image, name), input=request, capture_output=True, check=True, timeout=20,
@@ -29,4 +29,12 @@ def docker_fixture(image, approval_id):
         raise
     if len(result.stdout) > 4096:
         raise ValueError("Worker output exceeded size limit")
-    return json.loads(result.stdout)["content"]
+    return json.loads(result.stdout)
+
+
+def docker_fixture(image, approval_id):
+    return docker_request(image, {"approval_id": str(approval_id)})["content"]
+
+
+def validate_python(image, source, verification):
+    return docker_request(image, {"source": source, **verification})

@@ -65,12 +65,16 @@ def recover_expired(db, now):
         ))
 
 
-def claim(db):
+def claim(db, job_id=None):
     now = datetime.now(UTC)
     recover_expired(db, now)
-    row = db.execute(select(jobs).where(
+    statement = select(jobs).where(
         or_(jobs.c.state == "queued", jobs.c.state == "retry_wait"), jobs.c.ready_at <= now,
-    ).order_by(jobs.c.ready_at, jobs.c.id).limit(1).with_for_update(skip_locked=True)).mappings().one_or_none()
+    )
+    if job_id is not None:
+        statement = statement.where(jobs.c.id == job_id)
+    row = db.execute(statement.order_by(jobs.c.ready_at, jobs.c.id)
+                     .limit(1).with_for_update(skip_locked=True)).mappings().one_or_none()
     if row is None:
         return None
     if ApprovedJob.model_validate(row["envelope"]).expires_at <= now:

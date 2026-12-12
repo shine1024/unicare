@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 
 from unicare_workflow.contracts import ApprovedJob
 
-from .worker import PolicyError, approved_repo, git
+from .worker import PolicyError, approved_repo, git, output_path, verification_digest
 
 
 def run_git(repo, *arguments, data=None):
@@ -51,8 +51,14 @@ def publish(row, repositories, root):
     if hashlib.sha256(patch).hexdigest() != result["patch_sha256"]:
         raise PolicyError("Patch digest changed")
     relative = result["changed_files"]
-    expected_filename = "unicare-maintenance-note.txt" if job.spec.provider else "unicare-orchestrator-fixture.txt"
-    if relative != [f"{job.spec.allowed_paths[0]}{expected_filename}"]:
+    if job.spec.python_change:
+        policy = config.get("shared_python_files", {}).get(job.spec.python_change.path)
+        if not policy or verification_digest(policy) != job.spec.python_change.verification_sha256:
+            raise PolicyError("Approved Python verification policy changed")
+        total = len(policy["cases"])
+        if result.get("test_report") != {"passed": total, "total": total}:
+            raise PolicyError("Python change has no passing Docker test report")
+    if relative != [output_path(job.spec)]:
         raise PolicyError("Patch changed unauthorized paths")
     ref = f"refs/heads/unicare-review/{row['id'].hex}"
     try:

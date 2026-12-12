@@ -7,6 +7,7 @@ import {
 } from '@tanstack/react-table'
 
 import type { Section } from './navigation'
+import { AIDevelopment } from './ai-development'
 import { Operations } from './operations'
 import { Button } from './components/ui/button'
 
@@ -194,6 +195,7 @@ export function Inventory({ section }: {section: Section}) {
       {project && token && (section === 'risk' || section === 'contacts' || section === 'voc')
         && <Operations key={JSON.stringify([token, project])} token={token} project={project} section={section} />}
       {section === 'approvals' && project && <>
+        <AIDevelopment key={JSON.stringify([token, project])} project={project} token={token} />
         <h2>개발 승인 이력</h2>
         {!approvals.rows.length && !error && <p>등록된 승인 기록이 없습니다.</p>}
         <ul className="grid gap-2">{approvals.rows.map(item => <li key={item.id} className="break-all">

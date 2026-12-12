@@ -159,3 +159,17 @@ Orchestrator 검토와 취소에는 릴레이 토큰과 별도의 `UNICARE_ORCHE
 검토자는 Orchestrator에서 결과를 승인한 후 `POST /internal/v1/jobs/{id}/publish-local?expected_revision=...`를 호출한다. 승인한 패치를 로컬 검토 브랜치에 발행하고 commit 및 릴리스 아카이브 SHA-256을 남긴다.
 
 GitHub 연동을 검증하려면 정책의 `github_repository`, `UNICARE_ENABLE_GITHUB_PUBLICATION=1`, 범위가 제한된 `UNICARE_GITHUB_REVIEW_TOKEN`을 설정한다. 로컬 검토 브랜치를 별도 승인 절차로 발행한 뒤 `POST /internal/v1/jobs/{id}/open-draft-pr?expected_revision=...`를 호출한다. GitHub에서 확인한 SHA가 검토 커밋과 일치할 때만 초안 PR을 열며 같은 브랜치의 기존 PR은 재사용한다.
+
+## 7단계 AI 코드 변경 데모
+
+로컬 Web의 **VOC·개선 제안 → 개발 승인 → AI 코드 변경**에서 사용할 수 있다. 승인자는 변경할 파일, 기준 커밋, 도구, 검증 조건, 작업 지시를 확인한다. **개발 승인 → AI 개발 실행 → 변경 diff·테스트 검토 → 결과 승인 후 로컬 브랜치 발행**을 차례로 수행한다.
+
+```sh
+python3 scripts/setup-code-demo.py /tmp/unicare-code-demo
+docker build --build-arg WORKER_BASE="$UNICARE_WORKER_BASE" -t unicare-code-worker:local infra/worker
+export UNICARE_WORKER_IMAGE="$(docker image inspect --format '{{.Id}}' unicare-code-worker:local)"
+```
+
+설정 스크립트가 출력한 경로를 `UNICARE_ORCHESTRATOR_REPOSITORIES`, `UNICARE_ORCHESTRATOR_WORKDIR`에 지정한다. 제품 API와 Orchestrator를 실행할 때 같은 합성 정책을 읽고, 승인자·릴레이·Orchestrator 검토 토큰을 각각 설정한다. 로컬 제품 API에는 `UNICARE_ORCHESTRATOR_URL`도 설정한다. 가상 고객 A를 준비하려면 P1의 합성 seed를 실행한다.
+
+현재 프로필은 합성 저장소에서 명시적으로 공유가 허용된 순수 Python 파일 1개와 등록된 함수 테스트만 처리한다. 파일·과업·검증 조건은 승인 해시에 묶인다. Docker 테스트를 모두 통과한 결과만 사람 검토에 넘어간다. Codex에는 작업 지시와 해당 파일만 전달한다. Docker에는 호스트 파일과 네트워크를 제공하지 않는다. 검토 브랜치는 설정한 로컬 bare 저장소에 생긴다.
