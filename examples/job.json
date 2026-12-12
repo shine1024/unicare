@@ -1,0 +1,13 @@
+{
+  "spec_version": 1,
+  "customer_id": "e12f8588-3d60-4178-a6fb-17296906d9d0",
+  "project_id": "c6c9d7a6-1beb-4d98-855f-47da8233ec28",
+  "approval_id": "e496aa88-e7db-4ef4-80a4-9dd30ecdd83a",
+  "repository_id": "hq-synthetic",
+  "base_sha": "0123456789012345678901234567890123456789",
+  "policy_version": 1,
+  "adapter": "fake",
+  "allowed_paths": ["apps/api/"],
+  "validation_profile": "api-unit",
+  "summary": "합성 API 검증 추가"
+}

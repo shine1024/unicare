@@ -1,0 +1,19 @@
+name: unicare-local
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: unicare
+      POSTGRES_DB: unicare
+      POSTGRES_PASSWORD: ${UNICARE_DB_PASSWORD:?Copy .env.example to .env}
+    ports:
+      - "127.0.0.1:${UNICARE_DB_PORT:-55432}:5432"
+    volumes:
+      - unicare-dev-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "unicare", "-d", "unicare"]
+      interval: 3s
+      timeout: 2s
+      retries: 15
+volumes:
+  unicare-dev-db:

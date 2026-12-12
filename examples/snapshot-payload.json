@@ -1,0 +1,25 @@
+{
+  "snapshot_id": "24d49483-e636-4873-b04b-7bf75c184dac",
+  "customer_id": "e12f8588-3d60-4178-a6fb-17296906d9d0",
+  "environment_id": "50e6751d-816a-44e4-b5a5-a0951d22a477",
+  "asset_id": "d5a087ed-a3bd-4ad7-87fa-f907489352ae",
+  "observed_at": "2026-12-12T01:00:00Z",
+  "mode": "collector",
+  "observations": [
+    {
+      "component_key": "pkg:generic/example-service",
+      "instance_key": "example-service-1",
+      "version_type": "installed",
+      "raw_version": "1.2.1",
+      "source": "fixture:package-index"
+    },
+    {
+      "component_key": "pkg:generic/example-service",
+      "instance_key": "example-service-1",
+      "version_type": "running",
+      "raw_version": "1.2.0",
+      "source": "fixture:process-metadata"
+    }
+  ],
+  "probe_errors": []
+}
