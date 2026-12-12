@@ -66,11 +66,20 @@ async def test_approval_dispatch_worktree_review_and_recovery(monkeypatch, tmp_p
     other = tmp_path / "customer"
     base = repository(hq)
     repository(other)
+    provider = os.environ.get("UNICARE_TEST_PROVIDER")
     spec = WorkSpec(
         customer_id=CUSTOMER, project_id=PROJECT, base_sha=base,
-        repository_id="hq-synthetic", allowed_paths=["apps/api/"], validation_profile="fixture",
+        repository_id="hq-synthetic", allowed_paths=["apps/api/"],
+        validation_profile="maintenance_note" if provider else "fixture", provider=provider,
     )
-    repositories = {"hq-synthetic": {"path": str(hq), "allowed_paths": ["apps/api/"], "synthetic": True}}
+    bare = tmp_path / "local-publish.git"
+    subprocess.run(["git", "init", "-q", "--bare", str(bare)], check=True)
+    repositories = {"hq-synthetic": {"path": str(hq), "allowed_paths": ["apps/api/"], "synthetic": True, "publication_path": str(bare), "enabled_providers": [provider] if provider else []}}
+    import json
+    config = tmp_path / "repositories.json"
+    config.write_text(json.dumps(repositories))
+    monkeypatch.setenv("UNICARE_ORCHESTRATOR_REPOSITORIES", str(config))
+    monkeypatch.setenv("UNICARE_ORCHESTRATOR_WORKDIR", str(root))
     async with product_lifespan(product), lifespan(app), httpx.AsyncClient(
         transport=httpx.ASGITransport(app=product), base_url="http://product/api/v1/"
     ) as operations, httpx.AsyncClient(
@@ -110,8 +119,9 @@ async def test_approval_dispatch_worktree_review_and_recovery(monkeypatch, tmp_p
         assert run_one(app.state.db, repositories, root) == job_id
         result = await controller.get(f"internal/v1/jobs/{job_id}")
         assert result.json()["state"] == "awaiting_review"
-        assert result.json()["result"]["adapter"] == ("docker-fake" if os.environ.get("UNICARE_WORKER_IMAGE") else "fake")
-        assert result.json()["result"]["changed_files"] == ["apps/api/unicare-orchestrator-fixture.txt"]
+        assert result.json()["result"]["adapter"] == (provider or ("docker-fake" if os.environ.get("UNICARE_WORKER_IMAGE") else "fake"))
+        output = "unicare-maintenance-note.txt" if provider else "unicare-orchestrator-fixture.txt"
+        assert result.json()["result"]["changed_files"] == [f"apps/api/{output}"]
         assert not list(root.iterdir())
         assert not (hq / "apps").exists() and not (other / "apps").exists()
         review_body = {"expected_revision": result.json()["revision"], "accepted": True}
@@ -121,6 +131,16 @@ async def test_approval_dispatch_worktree_review_and_recovery(monkeypatch, tmp_p
             headers={"Authorization": f"Bearer {workflow_reviewer}"},
         )
         assert reviewed.json()["state"] == "completed"
+        publish_path = f"internal/v1/jobs/{job_id}/publish-local?expected_revision={reviewed.json()['revision']}"
+        headers = {"Authorization": f"Bearer {workflow_reviewer}"}
+        published = await controller.post(publish_path, headers=headers)
+        assert published.status_code == 200, published.text
+        result = published.json()["result"]["publication"]
+        assert published.json()["state"] == "published"
+        assert result["branch"].startswith("unicare-review/")
+        assert len(result["archive_sha256"]) == 64
+        repeated = await controller.post(publish_path, headers=headers)
+        assert repeated.json() == published.json()
         cancellation = approved.model_copy(update={"approval_id": uuid4()})
         with app.state.db.begin() as db:
             pending = enqueue(db, cancellation)

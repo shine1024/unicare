@@ -93,3 +93,67 @@ def review(id: UUID, body: Review, db=Depends(connection)):
     if row["state"] != "awaiting_review" or row["revision"] != body.expected_revision:
         raise HTTPException(409, detail="Job is not awaiting this review revision")
     return public(state_change(db, row, "completed" if body.accepted else "rejected", "reviewer"))
+
+
+@app.post("/internal/v1/jobs/{id}/publish-local", dependencies=[Depends(authenticate_reviewer)])
+def publish_local(id: UUID, expected_revision: int, db=Depends(connection)):
+    import json
+    import subprocess
+    from pathlib import Path
+
+    from .publication import publish
+    from .worker import PolicyError
+
+    row = current(db, id)
+    if row is None:
+        raise HTTPException(404, detail="Job not found")
+    if row["state"] == "published" and row["revision"] in {expected_revision, expected_revision + 1}:
+        return public(row)
+    if row["state"] != "completed" or row["revision"] != expected_revision:
+        raise HTTPException(409, detail="Job has not passed this review revision")
+    try:
+        workdir = Path(os.environ["UNICARE_ORCHESTRATOR_WORKDIR"]).resolve(strict=True)
+        config = Path(os.environ["UNICARE_ORCHESTRATOR_REPOSITORIES"])
+        published = publish(row, json.loads(config.read_text(encoding="utf-8")), workdir)
+    except PolicyError as exc:
+        raise HTTPException(409, detail="Publication violates repository policy") from exc
+    except (KeyError, ValueError, OSError, subprocess.SubprocessError) as exc:
+        raise HTTPException(503, detail="Local publication unavailable") from exc
+    return public(state_change(db, row, "published", "reviewer", result={**row["result"], "publication": published}))
+
+
+@app.post("/internal/v1/jobs/{id}/open-draft-pr", dependencies=[Depends(authenticate_reviewer)])
+def draft_pr(id: UUID, expected_revision: int, db=Depends(connection)):
+    import json
+    from pathlib import Path
+
+    import httpx
+
+    from unicare_workflow.contracts import ApprovedJob
+
+    from .github_review import ReviewUnavailable, open_draft
+
+    if os.environ.get("UNICARE_ENABLE_GITHUB_PUBLICATION") != "1":
+        raise HTTPException(403, detail="GitHub publication is disabled")
+    row = current(db, id)
+    if row is None:
+        raise HTTPException(404, detail="Job not found")
+    if row["state"] == "pr_opened" and row["revision"] in {expected_revision, expected_revision + 1}:
+        return public(row)
+    if row["state"] != "published" or row["revision"] != expected_revision:
+        raise HTTPException(409, detail="Job has not published this review revision")
+    try:
+        job = ApprovedJob.model_validate(row["envelope"])
+        config = Path(os.environ["UNICARE_ORCHESTRATOR_REPOSITORIES"])
+        repo = json.loads(config.read_text(encoding="utf-8"))[job.spec.repository_id]["github_repository"]
+        token = os.environ["UNICARE_GITHUB_REVIEW_TOKEN"]
+        with httpx.Client(
+            base_url="https://api.github.com", trust_env=False, timeout=5,
+            headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"},
+        ) as client:
+            result = open_draft(client, repo, row["result"]["publication"])
+    except ReviewUnavailable as exc:
+        raise HTTPException(409, detail="Reviewed branch not ready on the configured repository") from exc
+    except (httpx.HTTPError, ValueError, OSError, KeyError, TypeError) as exc:
+        raise HTTPException(503, detail="GitHub review unavailable") from exc
+    return public(state_change(db, row, "pr_opened", "reviewer", result={**row["result"], "pull_request": result}))

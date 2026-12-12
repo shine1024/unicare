@@ -151,3 +151,11 @@ python -m orchestrator.worker
 Orchestrator 검토와 취소에는 릴레이 토큰과 별도의 `UNICARE_ORCHESTRATOR_REVIEW_TOKEN`을 사용한다. Worker는 Git 메타데이터, 호스트 디렉터리, Docker 소켓, 네트워크를 받지 않는다. 호스트에서 산출물의 내용과 허용 경로를 검사한 뒤 해당 Worktree에서 검토 패치를 만든다. Codex와 Claude Code 출력은 각각 공식 문서에 따른 합성 이벤트로 계약을 검증한다. 로컬 CLI는 Codex 0.166.0 및 Claude Code 2.1.346의 버전과 출력 옵션을 확인했다. [Codex 실행 방식](https://developers.openai.com/codex/noninteractive) · [Claude Code 실행 방식](https://code.claude.com/docs/en/headless)
 
 합성 아티팩트는 프로젝트의 `POST /api/v1/projects/{id}/synthetic-releases`로 등록한다. 환경 ID와 작업 유형을 포함해 승인 대상 해시를 조회하고, 별도 릴리스 검토자 `UNICARE_LOCAL_TOKEN_RELEASE_REVIEWER_A`로 승인한다. `POST /api/v1/environments/{id}/synthetic-deployments`에 승인 ID와 digest를 보내 가짜 적용을 리허설한다. 실패와 이전 성공 digest를 검증한 뒤 새 롤백 승인으로 적용한다. [Forgejo·Jenkins 설정](infra/ci/README.md)
+
+## 7단계 AI 유지보수 검증
+
+합성 저장소 정책에 `enabled_providers` 배열과 별도의 로컬 bare Git `publication_path`를 추가한다. 승인 명세에 `validation_profile: maintenance_note`와 `provider: codex` 또는 `provider: claude`를 포함한다. 두 필드는 승인 해시에 묶인다. 이 프로필은 승인된 경로에 유지보수 메모 한 개를 제안한다. CLI에는 저장소 파일과 제품 인증정보를 넘기지 않는다. 모델의 도구 실행은 꺼 두고, Docker Worker와 Git 검사로 산출물을 확인한다.
+
+검토자는 Orchestrator에서 결과를 승인한 후 `POST /internal/v1/jobs/{id}/publish-local?expected_revision=...`를 호출한다. 승인한 패치를 로컬 검토 브랜치에 발행하고 commit 및 릴리스 아카이브 SHA-256을 남긴다.
+
+GitHub 연동을 검증하려면 정책의 `github_repository`, `UNICARE_ENABLE_GITHUB_PUBLICATION=1`, 범위가 제한된 `UNICARE_GITHUB_REVIEW_TOKEN`을 설정한다. 로컬 검토 브랜치를 별도 승인 절차로 발행한 뒤 `POST /internal/v1/jobs/{id}/open-draft-pr?expected_revision=...`를 호출한다. GitHub에서 확인한 SHA가 검토 커밋과 일치할 때만 초안 PR을 열며 같은 브랜치의 기존 PR은 재사용한다.

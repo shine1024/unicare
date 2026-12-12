@@ -17,7 +17,8 @@ class WorkSpec(BaseModel):
     repository_id: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{0,63}$")
     base_sha: str = Field(pattern=r"^[a-f0-9]{40}$")
     allowed_paths: list[str] = Field(min_length=1, max_length=20)
-    validation_profile: Literal["fixture"]
+    validation_profile: Literal["fixture", "maintenance_note"]
+    provider: Literal["codex", "claude"] | None = None
     policy_version: Literal[1] = 1
 
     @field_validator("allowed_paths")
@@ -42,7 +43,7 @@ class ApprovedJob(BaseModel):
 
 
 def canonical(value: BaseModel) -> bytes:
-    return json.dumps(value.model_dump(mode="json"), separators=(",", ":"), sort_keys=True).encode()
+    return json.dumps(value.model_dump(mode="json", exclude_none=True), separators=(",", ":"), sort_keys=True).encode()
 
 
 def subject_hash(spec: WorkSpec) -> str:

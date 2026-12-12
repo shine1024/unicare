@@ -9,7 +9,7 @@ from unicare_workflow.contracts import ApprovedJob
 
 from .db import attempts, audit, jobs
 
-LEASE = timedelta(seconds=90)
+LEASE = timedelta(seconds=120)
 ACTIVE = ("preparing", "running", "verifying", "cancel_requested")
 WORKER_TRANSITIONS = {
     "preparing": {"running", "retry_wait", "failed"},
@@ -40,7 +40,7 @@ def state_change(db, row, state, actor, **values):
 
 
 def enqueue(db, job: ApprovedJob):
-    envelope = job.model_dump(mode="json")
+    envelope = job.model_dump(mode="json", exclude_none=True)
     statement = pg_insert(jobs).values(
         id=uuid4(), approval_id=job.approval_id, envelope=envelope,
         state="queued", revision=1, attempt=0,

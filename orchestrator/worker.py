@@ -11,6 +11,7 @@ from unicare_workflow.contracts import ApprovedJob
 
 from .db import engine
 from .isolation import docker_fixture
+from .provider_runner import ProviderUnavailable, draft
 from .state import Conflict, claim, worker_step
 
 
@@ -48,7 +49,15 @@ def synthetic_patch(job, repositories, root, enter_verification):
         checkout = Path(temporary) / "checkout"
         git(repo, "worktree", "add", "--detach", str(checkout), job.spec.base_sha)
         try:
-            relative = f"{job.spec.allowed_paths[0]}unicare-orchestrator-fixture.txt"
+            provider = job.spec.provider
+            if job.spec.validation_profile == "maintenance_note":
+                config = repositories[job.spec.repository_id]
+                if provider not in config.get("enabled_providers", []) or not os.environ.get("UNICARE_WORKER_IMAGE"):
+                    raise PolicyError("Provider or Docker validation policy not enabled")
+            elif provider is not None:
+                raise PolicyError("The fixture profile does not use a provider")
+            filename = "unicare-maintenance-note.txt" if provider else "unicare-orchestrator-fixture.txt"
+            relative = f"{job.spec.allowed_paths[0]}{filename}"
             target = checkout / relative
             if not target.resolve().is_relative_to(checkout) or any(
                 parent.is_symlink() for parent in target.parents if parent.is_relative_to(checkout)
@@ -60,6 +69,8 @@ def synthetic_patch(job, repositories, root, enter_verification):
             content = docker_fixture(image, job.approval_id) if image else expected
             if content != expected:
                 raise PolicyError("Unexpected worker output")
+            if provider:
+                content = draft(provider)
             try:
                 with target.open("x", encoding="utf-8") as stream:
                     stream.write(content)
@@ -76,7 +87,7 @@ def synthetic_patch(job, repositories, root, enter_verification):
             if not patch or len(patch) > 16_384:
                 raise PolicyError("Invalid patch size")
             return {
-                "adapter": "docker-fake" if image else "fake", "changed_files": [relative], "patch": patch.decode(),
+                "adapter": provider or ("docker-fake" if image else "fake"), "changed_files": [relative], "patch": patch.decode(),
                 "patch_sha256": hashlib.sha256(patch).hexdigest(), "verification": "passed",
             }
         finally:
@@ -103,7 +114,7 @@ def run_one(db, repositories, root):
             step("awaiting_review", result=result)
     except (PolicyError, FileNotFoundError, ValueError, KeyError):
         step("failed", error="policy_rejected")
-    except (subprocess.SubprocessError, OSError):
+    except (ProviderUnavailable, subprocess.SubprocessError, OSError):
         step("retry_wait", error="worker_unavailable")
     except Conflict:
         # A cancelled or expired lease cannot publish a result.
