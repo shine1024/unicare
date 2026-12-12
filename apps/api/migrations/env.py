@@ -2,12 +2,13 @@ from alembic import context
 from sqlalchemy import create_engine, pool
 
 from apps.api.app.config import database_url
+from apps.api.app.inventory_model import metadata
 
 
 def run_migrations():
     url = database_url()
     if context.is_offline_mode():
-        context.configure(url=url, literal_binds=True)
+        context.configure(url=url, literal_binds=True, target_metadata=metadata)
         with context.begin_transaction():
             context.run_migrations()
         return
@@ -15,7 +16,7 @@ def run_migrations():
     engine = create_engine(url, poolclass=pool.NullPool)
     try:
         with engine.connect() as connection:
-            context.configure(connection=connection)
+            context.configure(connection=connection, target_metadata=metadata)
             with context.begin_transaction():
                 context.run_migrations()
     finally:

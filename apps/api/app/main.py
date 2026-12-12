@@ -6,6 +6,8 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from .config import database_url
+from .inventory import router as inventory_router
+from .inventory_errors import install_inventory_errors
 
 
 @asynccontextmanager
@@ -27,6 +29,8 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="UniCARE", lifespan=lifespan)
+app.include_router(inventory_router)
+install_inventory_errors(app)
 
 
 @app.get("/healthz")
