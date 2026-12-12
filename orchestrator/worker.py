@@ -1,0 +1,118 @@
+"""Process approved synthetic jobs without running repository-supplied commands."""
+
+import hashlib
+import json
+import os
+import subprocess
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from unicare_workflow.contracts import ApprovedJob
+
+from .db import engine
+from .state import Conflict, claim, worker_step
+
+
+class PolicyError(RuntimeError):
+    pass
+
+
+def git(repo, *arguments):
+    result = subprocess.run(
+        ["git", "-c", "core.hooksPath=/dev/null", "-c", "protocol.file.allow=never",
+         "-C", str(repo), *arguments],
+        env={"PATH": os.environ.get("PATH", ""), "GIT_CONFIG_NOSYSTEM": "1",
+             "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_TERMINAL_PROMPT": "0"},
+        capture_output=True, check=True, timeout=12,
+    )
+    return result.stdout
+
+
+def approved_repo(job, repositories):
+    config = repositories.get(job.spec.repository_id)
+    if not config or not config.get("synthetic") or set(job.spec.allowed_paths) - set(config["allowed_paths"]):
+        raise PolicyError("Repository or path not allowed")
+    repo = Path(config["path"]).resolve(strict=True)
+    if git(repo, "rev-parse", "--show-toplevel").decode().strip() != str(repo):
+        raise PolicyError("Repository root mismatch")
+    if git(repo, "rev-parse", "--verify", f"{job.spec.base_sha}^{{commit}}").decode().strip() != job.spec.base_sha:
+        raise PolicyError("Base ref did not resolve to approved commit")
+    return repo
+
+
+def synthetic_patch(job, repositories, root, enter_verification):
+    repo = approved_repo(job, repositories)
+    with TemporaryDirectory(prefix="job-", dir=root) as temporary:
+        checkout = Path(temporary) / "checkout"
+        git(repo, "worktree", "add", "--detach", str(checkout), job.spec.base_sha)
+        try:
+            relative = f"{job.spec.allowed_paths[0]}unicare-orchestrator-fixture.txt"
+            target = checkout / relative
+            if not target.resolve().is_relative_to(checkout) or any(
+                parent.is_symlink() for parent in target.parents if parent.is_relative_to(checkout)
+            ):
+                raise PolicyError("Unsafe worktree path")
+            target.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                with target.open("x", encoding="utf-8") as stream:
+                    stream.write(f"UniCARE synthetic change\nApproval: {job.approval_id}\n")
+            except FileExistsError as exc:
+                raise PolicyError("Worker output path already exists") from exc
+            git(checkout, "add", "-N", "--", relative)
+            if not enter_verification():
+                return None
+            files = git(checkout, "diff", "--name-only", "-z").decode().split("\0")
+            if files != [relative, ""] or git(checkout, "ls-files", "--others", "--exclude-standard", "-z"):
+                raise PolicyError("Unexpected modified paths")
+            git(checkout, "diff", "--check", "--", relative)
+            patch = git(checkout, "diff", "--no-ext-diff", "--no-textconv", "--", relative)
+            if not patch or len(patch) > 16_384:
+                raise PolicyError("Invalid patch size")
+            return {
+                "adapter": "fake", "changed_files": [relative], "patch": patch.decode(),
+                "patch_sha256": hashlib.sha256(patch).hexdigest(), "verification": "passed",
+            }
+        finally:
+            git(repo, "worktree", "remove", "--force", str(checkout))
+
+
+def run_one(db, repositories, root):
+    with db.begin() as connection:
+        row = claim(connection)
+    if row is None:
+        return None
+    id, lease = row["id"], row["lease"]
+
+    def step(state, **values):
+        with db.begin() as connection:
+            return worker_step(connection, id, lease, state, **values)["state"]
+
+    try:
+        if step("running") != "running":
+            return id
+        job = ApprovedJob.model_validate(row["envelope"])
+        result = synthetic_patch(job, repositories, root, lambda: step("verifying") == "verifying")
+        if result is not None:
+            step("awaiting_review", result=result)
+    except (PolicyError, FileNotFoundError):
+        step("failed", error="policy_rejected")
+    except (subprocess.SubprocessError, OSError):
+        step("retry_wait", error="worker_unavailable")
+    except Conflict:
+        # A cancelled or expired lease cannot publish a result.
+        pass
+    return id
+
+
+def main():
+    root = Path(os.environ["UNICARE_ORCHESTRATOR_WORKDIR"]).resolve(strict=True)
+    repositories = json.loads(Path(os.environ["UNICARE_ORCHESTRATOR_REPOSITORIES"]).read_text(encoding="utf-8"))
+    db = engine()
+    try:
+        run_one(db, repositories, root)
+    finally:
+        db.dispose()
+
+
+if __name__ == "__main__":
+    main()

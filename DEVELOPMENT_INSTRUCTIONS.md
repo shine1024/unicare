@@ -131,3 +131,9 @@ python -m apps.api.app.register_local_key collector "$key_id" d5a087ed-a3bd-4ad7
 ## P2 로컬 확인
 
 P1 검증 절차로 가상 프로젝트를 연 뒤 기술 리스크의 **리스크 평가**를 실행한다. 현재 규칙과 데이터 공급원은 합성이다. 담당자를 추가하고 저장한 뒤 로컬 관리자만 `POST /api/v1/contacts/{id}/verify-local`로 합성 수신처를 확인한다. 연락처를 다시 조회하고 이메일과 Slack을 선택한다. VOC를 등록하고 상태를 변경한 뒤 `POST /api/v1/projects/{id}/notifications/fake-drain`으로 가짜 전달 건수를 확인한다. 개선 제안은 합성 어댑터로 생성되며 검토함에 표시한다.
+
+## P3 로컬 확인
+
+제품 DB와 이름이 다른 로컬 DB를 만들고 `UNICARE_ORCHESTRATOR_DB`에 지정한다. `python -m orchestrator.migrate` 후 `python -m uvicorn orchestrator.main:app --host 127.0.0.1 --port 8001`을 실행한다. 별도 테스트용 `UNICARE_LOCAL_TOKEN_REVIEWER_A`, `UNICARE_ORCHESTRATOR_TOKEN`, `UNICARE_WORKFLOW_SIGNING_KEY`를 실행 셸에서 설정하고 Orchestrator URL은 `http://127.0.0.1:8001`로 둔다.
+
+가상 저장소와 Git Worktree 루트를 준비한다. `UNICARE_ORCHESTRATOR_REPOSITORIES`는 저장소 ID를 `{"path":"/absolute/fixture","synthetic":true,"allowed_paths":["apps/api/"]}`에 매핑하는 JSON 파일이다. `UNICARE_ORCHESTRATOR_WORKDIR`에는 해당 실행용으로 만든 별도 디렉터리를 지정한다. 승인자의 요청은 `WorkSpec`의 SHA-256과 검증할 기본 커밋을 포함한다. `python -m apps.api.app.dispatch_development`와 `python -m orchestrator.worker`를 차례로 실행한다. 워커는 한 번에 한 작업을 처리한다. 내부 작업 조회에서 변경 패치, 승인·실행·검토 이력을 확인한다.

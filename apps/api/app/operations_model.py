@@ -80,3 +80,20 @@ deliveries = entity(
         UniqueConstraint("event_id", "contact_id", "channel"),
     ),
 )
+
+development_approvals = entity(
+    "development_approvals", Column("proposal_id", Uuid, nullable=False),
+    Column("reviewer", String(40), nullable=False),
+    Column("subject_hash", String(64), nullable=False),
+    Column("envelope", JSONB, nullable=False),
+    Column("dispatch_state", String(16), nullable=False),
+    Column("job_id", Uuid),
+    Column("dispatch_attempts", Integer, nullable=False, server_default=text("0")), stamp(),
+    constraints=(
+        ForeignKeyConstraint(
+            ["customer_id", "project_id", "proposal_id"],
+            ["proposals.customer_id", "proposals.project_id", "proposals.id"],
+        ),
+        UniqueConstraint("proposal_id"),
+    ),
+)

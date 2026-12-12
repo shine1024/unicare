@@ -6,6 +6,7 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from .config import database_url
+from .development import router as development_router
 from .inventory import router as inventory_router
 from .inventory_errors import install_inventory_errors
 from .operations import router as operations_router
@@ -38,6 +39,7 @@ app.include_router(versions_router)
 app.include_router(snapshots_router)
 app.include_router(operations_router)
 app.include_router(risks_router)
+app.include_router(development_router)
 install_inventory_errors(app)
 
 
