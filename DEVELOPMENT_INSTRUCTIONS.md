@@ -137,3 +137,17 @@ P1 검증 절차로 가상 프로젝트를 연 뒤 기술 리스크의 **리스�
 제품 DB와 이름이 다른 로컬 DB를 만들고 `UNICARE_ORCHESTRATOR_DB`에 지정한다. `python -m orchestrator.migrate` 후 `python -m uvicorn orchestrator.main:app --host 127.0.0.1 --port 8001`을 실행한다. 별도 테스트용 `UNICARE_LOCAL_TOKEN_REVIEWER_A`, `UNICARE_ORCHESTRATOR_TOKEN`, `UNICARE_WORKFLOW_SIGNING_KEY`를 실행 셸에서 설정하고 Orchestrator URL은 `http://127.0.0.1:8001`로 둔다.
 
 가상 저장소와 Git Worktree 루트를 준비한다. `UNICARE_ORCHESTRATOR_REPOSITORIES`는 저장소 ID를 `{"path":"/absolute/fixture","synthetic":true,"allowed_paths":["apps/api/"]}`에 매핑하는 JSON 파일이다. `UNICARE_ORCHESTRATOR_WORKDIR`에는 해당 실행용으로 만든 별도 디렉터리를 지정한다. 승인자의 요청은 `WorkSpec`의 SHA-256과 검증할 기본 커밋을 포함한다. `python -m apps.api.app.dispatch_development`와 `python -m orchestrator.worker`를 차례로 실행한다. 워커는 한 번에 한 작업을 처리한다. 내부 작업 조회에서 변경 패치, 승인·실행·검토 이력을 확인한다.
+
+## P4 로컬 리허설
+
+합성 Worker를 빌드할 때 검토한 Python 3.13 기반 이미지의 digest를 전달한다. 저장소 루트 기준으로 Docker에 Worker 이미지를 빌드한 뒤 로컬 이미지 ID를 고정한다.
+
+```sh
+docker build --build-arg WORKER_BASE="$UNICARE_WORKER_BASE" -t unicare-worker:local infra/worker
+export UNICARE_WORKER_IMAGE="$(docker image inspect --format '{{.Id}}' unicare-worker:local)"
+python -m orchestrator.worker
+```
+
+Orchestrator 검토와 취소에는 릴레이 토큰과 별도의 `UNICARE_ORCHESTRATOR_REVIEW_TOKEN`을 사용한다. Worker는 Git 메타데이터, 호스트 디렉터리, Docker 소켓, 네트워크를 받지 않는다. 호스트에서 산출물의 내용과 허용 경로를 검사한 뒤 해당 Worktree에서 검토 패치를 만든다. Codex와 Claude Code 출력은 각각 공식 문서에 따른 합성 이벤트로 계약을 검증한다. 로컬 CLI는 Codex 0.166.0 및 Claude Code 2.1.346의 버전과 출력 옵션을 확인했다. [Codex 실행 방식](https://developers.openai.com/codex/noninteractive) · [Claude Code 실행 방식](https://code.claude.com/docs/en/headless)
+
+합성 아티팩트는 프로젝트의 `POST /api/v1/projects/{id}/synthetic-releases`로 등록한다. 환경 ID와 작업 유형을 포함해 승인 대상 해시를 조회하고, 별도 릴리스 검토자 `UNICARE_LOCAL_TOKEN_RELEASE_REVIEWER_A`로 승인한다. `POST /api/v1/environments/{id}/synthetic-deployments`에 승인 ID와 digest를 보내 가짜 적용을 리허설한다. 실패와 이전 성공 digest를 검증한 뒤 새 롤백 승인으로 적용한다. [Forgejo·Jenkins 설정](infra/ci/README.md)

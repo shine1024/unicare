@@ -1,4 +1,5 @@
 from datetime import UTC, datetime, timedelta
+from secrets import randbelow
 from uuid import uuid4
 
 from sqlalchemy import insert, or_, select, update
@@ -10,6 +11,11 @@ from .db import attempts, audit, jobs
 
 LEASE = timedelta(seconds=90)
 ACTIVE = ("preparing", "running", "verifying", "cancel_requested")
+WORKER_TRANSITIONS = {
+    "preparing": {"running", "retry_wait", "failed"},
+    "running": {"verifying", "retry_wait", "failed"},
+    "verifying": {"awaiting_review", "retry_wait", "failed"},
+}
 
 
 class Conflict(RuntimeError):
@@ -87,11 +93,13 @@ def worker_step(db, id, lease, state, **values):
         raise Conflict("Worker lease is no longer active")
     if row["state"] == "cancel_requested":
         state, values = "cancelled", {}
+    elif state not in WORKER_TRANSITIONS.get(row["state"], set()):
+        raise Conflict("Unexpected worker state transition")
     if state == "retry_wait":
         if row["attempt"] >= 3:
             state = "failed"
         else:
-            values["ready_at"] = now + timedelta(seconds=(30, 120)[row["attempt"] - 1])
+            values["ready_at"] = now + timedelta(seconds=(30, 120)[row["attempt"] - 1] + randbelow(10))
     terminal = state not in ACTIVE
     values.update(lease=None if terminal else lease, lease_until=None if terminal else now + LEASE)
     db.execute(update(attempts).where(attempts.c.id == lease).values(

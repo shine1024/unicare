@@ -1,0 +1,4 @@
+{"type":"thread.started","thread_id":"fixture"}
+{"type":"turn.started"}
+{"type":"item.completed","item":{"id":"fixture-message","type":"agent_message","text":"Synthetic verification passed."}}
+{"type":"turn.completed","usage":{"input_tokens":12,"output_tokens":6}}

@@ -10,6 +10,7 @@ from tempfile import TemporaryDirectory
 from unicare_workflow.contracts import ApprovedJob
 
 from .db import engine
+from .isolation import docker_fixture
 from .state import Conflict, claim, worker_step
 
 
@@ -20,6 +21,7 @@ class PolicyError(RuntimeError):
 def git(repo, *arguments):
     result = subprocess.run(
         ["git", "-c", "core.hooksPath=/dev/null", "-c", "protocol.file.allow=never",
+         "-c", "core.fsmonitor=false",
          "-C", str(repo), *arguments],
         env={"PATH": os.environ.get("PATH", ""), "GIT_CONFIG_NOSYSTEM": "1",
              "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_TERMINAL_PROMPT": "0"},
@@ -53,9 +55,14 @@ def synthetic_patch(job, repositories, root, enter_verification):
             ):
                 raise PolicyError("Unsafe worktree path")
             target.parent.mkdir(parents=True, exist_ok=True)
+            expected = f"UniCARE synthetic change\nApproval: {job.approval_id}\n"
+            image = os.environ.get("UNICARE_WORKER_IMAGE")
+            content = docker_fixture(image, job.approval_id) if image else expected
+            if content != expected:
+                raise PolicyError("Unexpected worker output")
             try:
                 with target.open("x", encoding="utf-8") as stream:
-                    stream.write(f"UniCARE synthetic change\nApproval: {job.approval_id}\n")
+                    stream.write(content)
             except FileExistsError as exc:
                 raise PolicyError("Worker output path already exists") from exc
             git(checkout, "add", "-N", "--", relative)
@@ -69,7 +76,7 @@ def synthetic_patch(job, repositories, root, enter_verification):
             if not patch or len(patch) > 16_384:
                 raise PolicyError("Invalid patch size")
             return {
-                "adapter": "fake", "changed_files": [relative], "patch": patch.decode(),
+                "adapter": "docker-fake" if image else "fake", "changed_files": [relative], "patch": patch.decode(),
                 "patch_sha256": hashlib.sha256(patch).hexdigest(), "verification": "passed",
             }
         finally:
@@ -94,7 +101,7 @@ def run_one(db, repositories, root):
         result = synthetic_patch(job, repositories, root, lambda: step("verifying") == "verifying")
         if result is not None:
             step("awaiting_review", result=result)
-    except (PolicyError, FileNotFoundError):
+    except (PolicyError, FileNotFoundError, ValueError, KeyError):
         step("failed", error="policy_rejected")
     except (subprocess.SubprocessError, OSError):
         step("retry_wait", error="worker_unavailable")

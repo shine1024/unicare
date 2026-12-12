@@ -49,12 +49,14 @@ async def test_approval_dispatch_worktree_review_and_recovery(monkeypatch, tmp_p
         pytest.skip("Two disposable PostgreSQL databases are required")
     reviewer = "long-fixture-reviewer-token-A"
     internal = "long-fixture-orchestrator-token"
+    workflow_reviewer = "long-fixture-orchestrator-reviewer"
     signing = "long-fixture-signing-key-kept-separate"
     for option, value in {
         "UNICARE_DATABASE_URL": url, "UNICARE_ORCHESTRATOR_DB": orch_url,
         "UNICARE_LOCAL_AUTH": "1", "UNICARE_LOCAL_TOKEN_CUSTOMER_A": "operator",
         "UNICARE_LOCAL_TOKEN_REVIEWER_A": reviewer, "UNICARE_ORCHESTRATOR_TOKEN": internal,
         "UNICARE_WORKFLOW_SIGNING_KEY": signing,
+        "UNICARE_ORCHESTRATOR_REVIEW_TOKEN": workflow_reviewer,
     }.items():
         monkeypatch.setenv(option, value)
     seed()
@@ -108,13 +110,26 @@ async def test_approval_dispatch_worktree_review_and_recovery(monkeypatch, tmp_p
         assert run_one(app.state.db, repositories, root) == job_id
         result = await controller.get(f"internal/v1/jobs/{job_id}")
         assert result.json()["state"] == "awaiting_review"
+        assert result.json()["result"]["adapter"] == ("docker-fake" if os.environ.get("UNICARE_WORKER_IMAGE") else "fake")
         assert result.json()["result"]["changed_files"] == ["apps/api/unicare-orchestrator-fixture.txt"]
         assert not list(root.iterdir())
         assert not (hq / "apps").exists() and not (other / "apps").exists()
-        reviewed = await controller.post(f"internal/v1/jobs/{job_id}/review", json={
-            "expected_revision": result.json()["revision"], "accepted": True,
-        })
+        review_body = {"expected_revision": result.json()["revision"], "accepted": True}
+        assert (await controller.post(f"internal/v1/jobs/{job_id}/review", json=review_body)).status_code == 403
+        reviewed = await controller.post(
+            f"internal/v1/jobs/{job_id}/review", json=review_body,
+            headers={"Authorization": f"Bearer {workflow_reviewer}"},
+        )
         assert reviewed.json()["state"] == "completed"
+        cancellation = approved.model_copy(update={"approval_id": uuid4()})
+        with app.state.db.begin() as db:
+            pending = enqueue(db, cancellation)
+            pending_id = pending["id"]
+        cancelled = await controller.post(
+            f"internal/v1/jobs/{pending_id}/cancel",
+            headers={"Authorization": f"Bearer {workflow_reviewer}"},
+        )
+        assert cancelled.status_code == 202 and cancelled.json()["state"] == "cancelled"
         with app.state.db.begin() as db:
             retry = approved.model_copy(update={"approval_id": uuid4()})
             row = enqueue(db, retry)
