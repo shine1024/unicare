@@ -127,3 +127,7 @@ python -m apps.api.app.register_local_key collector "$key_id" d5a087ed-a3bd-4ad7
 ```
 
 화면의 **서명된 Collector 파일**에 위 JSON을 가져온다. 동일 파일은 다시 적재되지 않는다. 상주 Agent를 시험할 때는 별도 키 쌍을 `agent` 모드로 등록하고 `go run ./cmd/agent --fixture ../examples/snapshot-payload.json --key … --key-id … --spool …`를 collectors에서 실행한다. Agent와 Collector는 현재 합성 Probe를 사용한다. 실제 OS 탐지 Probe·서비스 등록·키 배포는 고객 환경 검증 시 확정한다.
+
+## P2 로컬 확인
+
+P1 검증 절차로 가상 프로젝트를 연 뒤 기술 리스크의 **리스크 평가**를 실행한다. 현재 규칙과 데이터 공급원은 합성이다. 담당자를 추가하고 저장한 뒤 로컬 관리자만 `POST /api/v1/contacts/{id}/verify-local`로 합성 수신처를 확인한다. 연락처를 다시 조회하고 이메일과 Slack을 선택한다. VOC를 등록하고 상태를 변경한 뒤 `POST /api/v1/projects/{id}/notifications/fake-drain`으로 가짜 전달 건수를 확인한다. 개선 제안은 합성 어댑터로 생성되며 검토함에 표시한다.

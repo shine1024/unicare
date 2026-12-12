@@ -2,6 +2,7 @@ alembic>=1.16,<2
 cryptography>=45,<50
 fastapi>=0.115,<1
 httpx>=0.28,<1
+packaging>=24,<27
 psycopg[binary]>=3.2,<4
 pytest>=8,<10
 python-dotenv>=1,<2

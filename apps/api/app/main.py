@@ -8,6 +8,8 @@ from sqlalchemy.exc import SQLAlchemyError
 from .config import database_url
 from .inventory import router as inventory_router
 from .inventory_errors import install_inventory_errors
+from .operations import router as operations_router
+from .risks import router as risks_router
 from .snapshots import router as snapshots_router
 from .versions import router as versions_router
 
@@ -34,6 +36,8 @@ app = FastAPI(title="UniCARE", lifespan=lifespan)
 app.include_router(inventory_router)
 app.include_router(versions_router)
 app.include_router(snapshots_router)
+app.include_router(operations_router)
+app.include_router(risks_router)
 install_inventory_errors(app)
 
 

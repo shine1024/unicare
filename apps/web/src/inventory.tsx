@@ -6,6 +6,7 @@ import {
   useReactTable,
 } from '@tanstack/react-table'
 
+import { Operations } from './operations'
 import { Button } from './components/ui/button'
 
 type Entity = { id: string; name: string }
@@ -176,6 +177,7 @@ export function Inventory() {
         <Button type="submit" disabled={uploading}>가져오기</Button>
         <p role="status">{uploadStatus}</p>
       </form>}
+      {project && token && <Operations key={JSON.stringify([token, project])} token={token} project={project} />}
       {error && <p role="alert">{error}</p>}
       {asset && !error && !rows.length && <p role="status">표시할 버전 근거가 없습니다.</p>}
       {!!rows.length && (
