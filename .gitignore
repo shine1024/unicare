@@ -10,3 +10,7 @@ coverage/
 .DS_Store
 
 .ci-out/
+
+# 실제 관리대장 등 로컬 전용 자료
+*.xlsx
+.watch/

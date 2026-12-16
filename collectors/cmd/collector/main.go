@@ -35,8 +35,12 @@ func main() {
 		keygen(os.Args[2:])
 		return
 	}
+	if len(os.Args) > 1 && os.Args[1] == "scan" {
+		scan(os.Args[2:])
+		return
+	}
 	if len(os.Args) < 2 || os.Args[1] != "collect" {
-		log.Fatal("usage: collector collect --fixture FILE --key FILE --key-id ID --out FILE")
+		log.Fatal("usage: collector scan --config collector.conf [--dry-run] | keygen --key FILE --public FILE")
 	}
 	options := flag.NewFlagSet("collect", flag.ExitOnError)
 	fixture := options.String("fixture", "", "local synthetic JSON fixture")

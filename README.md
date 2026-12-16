@@ -6,6 +6,7 @@
 
 | 확인할 내용 | 문서 |
 |---|---|
+| 개발 기준과 현황 | [개발설계서](docs/UniCARE_개발설계서.md) · [개발지시서](docs/UniCARE_개발지시서.md) · [개발 상태](docs/DEVELOPMENT_STATUS.md) |
 | 범위와 우선순위 | [전략](docs/STRATEGY.md) · [요구사항](docs/REQUIREMENTS.md) · [개발 계획](docs/DEVELOPMENT_PLAN.md) |
 | 기술과 합의 | [아키텍처](docs/ARCHITECTURE.md) · [업무 흐름도와 구현 현황](docs/WORKFLOWS.md) · [기술스택](docs/TECH_STACK.md) · [결정 기록](docs/DECISIONS.md) |
 | 구현 계약 | [데이터 모델](docs/DATA_MODEL.md) · [API](docs/API_SPEC.md) · [Orchestrator](docs/ORCHESTRATOR.md) |

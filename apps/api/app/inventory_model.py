@@ -1,4 +1,4 @@
-from sqlalchemy import LargeBinary, func, CheckConstraint, DateTime, Index, Column, ForeignKey, ForeignKeyConstraint, MetaData, String, Table, UniqueConstraint, Uuid
+from sqlalchemy import Boolean, LargeBinary, Text, func, text, CheckConstraint, DateTime, Index, Column, ForeignKey, ForeignKeyConstraint, MetaData, String, Table, UniqueConstraint, Uuid
 from sqlalchemy.dialects.postgresql import JSONB
 
 metadata = MetaData()
@@ -8,6 +8,7 @@ customers = Table(
     Column("id", Uuid, primary_key=True),
     Column("slug", String(80), nullable=False, unique=True),
     Column("name", String(200), nullable=False),
+    Column("internal", Boolean, nullable=False, server_default=text("false")),
 )
 
 
@@ -37,9 +38,11 @@ def scoped_table(name, parent=None, *, environment_scope=False, key="slug"):
 
 
 projects = scoped_table("projects")
+projects.append_column(Column("delivery", String(40)))
 environments = scoped_table("environments", projects)
 services = scoped_table("services", environments, environment_scope=True)
 assets = scoped_table("assets", environments, environment_scope=True, key="asset_key")
+assets.append_column(Column("note", Text))
 components = scoped_table("components", key="package_key")
 
 service_assets = Table(

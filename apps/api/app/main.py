@@ -5,10 +5,13 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import create_engine, text
 from sqlalchemy.exc import SQLAlchemyError
 
+from .agent_drafts import router as agent_drafts_router
+from .advisories import router as advisories_router
 from .config import database_url
 from .development import router as development_router
 from .inventory import router as inventory_router
 from .inventory_errors import install_inventory_errors
+from .ledger import router as ledger_router
 from .operations import router as operations_router
 from .releases import router as releases_router
 from .risks import router as risks_router
@@ -42,6 +45,9 @@ app.include_router(operations_router)
 app.include_router(risks_router)
 app.include_router(development_router)
 app.include_router(releases_router)
+app.include_router(ledger_router)
+app.include_router(advisories_router)
+app.include_router(agent_drafts_router)
 install_inventory_errors(app)
 
 

@@ -15,18 +15,20 @@ type Job = {
 const style = 'rounded-md border border-slate-300 bg-white px-2 py-1.5'
 const example = 'normalize_percent(value)가 0 미만이면 0을, 100을 초과하면 100을 반환하도록 수정하세요. 함수 이름과 인자는 유지하세요.'
 
-async function request<T>(path: string, token: string, body?: object): Promise<T> {
+async function request<T>(path: string, reviewer?: string, body?: object): Promise<T> {
   const response = await fetch(`/api/v1/${path}`, {
     method: body ? 'POST' : 'GET',
-    headers: {Authorization: `Bearer ${token}`, 'Content-Type': 'application/json'},
+    signal: AbortSignal.timeout(body ? 120_000 : 12_000),
+    headers: {...(reviewer && {Authorization: `Bearer ${reviewer}`}), 'Content-Type': 'application/json'},
     body: body ? JSON.stringify(body) : undefined,
   })
+  if (response.status === 401) throw new Error('개발 승인자 토큰 또는 로컬 API 실행 상태를 확인하세요. (401)')
   const data = await response.json()
   if (!response.ok) throw new Error(data.message ?? `요청 실패 (${response.status})`)
   return data
 }
 
-export function AIDevelopment({project, token}: {project: string; token: string}) {
+export function AIDevelopment({project}: {project: string}) {
   const [targets, setTargets] = useState<Target[]>([])
   const [proposals, setProposals] = useState<Proposal[]>([])
   const [voc, setVoc] = useState<Voc[]>([])
@@ -40,36 +42,47 @@ export function AIDevelopment({project, token}: {project: string; token: string}
   const [approval, setApproval] = useState('')
   const [job, setJob] = useState<Job | null>(null)
   const [message, setMessage] = useState('')
+  const [loading, setLoading] = useState(true)
   const selected = targets.find(item => `${item.repository_id}:${item.path}` === entry)
 
   useEffect(() => {
     let active = true
     Promise.all([
-      request<{items: Target[]}>(`projects/${project}/code-targets`, token),
-      request<{items: Proposal[]}>(`projects/${project}/proposals`, token),
-      request<{items: Voc[]}>(`projects/${project}/voc`, token),
+      request<{items: Target[]}>(`projects/${project}/code-targets`),
+      request<{items: Proposal[]}>(`projects/${project}/proposals`),
+      request<{items: Voc[]}>(`projects/${project}/voc`),
     ]).then(([targets, proposals, voc]) => {
       if (active) {
         setTargets(targets.items)
         setVoc(voc.items)
         setProposals(proposals.items.filter(item => item.state === 'awaiting_review'))
       }
-    }).catch(error => { if (active) setMessage(error.message) })
+    }).catch(error => {
+      if (active) setMessage(error.name === 'TimeoutError'
+        ? '자가개발 정보 조회 시간이 초과됐습니다. 메뉴를 다시 열어 주세요.' : error.message)
+    }).finally(() => { if (active) setLoading(false) })
     return () => { active = false }
-  }, [project, token])
+  }, [project])
 
   async function perform(action: () => Promise<void>) {
     setRunning(true)
     setMessage('')
     try { await action() }
-    catch (error) { setMessage(error instanceof Error ? error.message : '요청을 처리하지 못했습니다.') }
+    catch (error) {
+      if (error instanceof Error && error.name === 'TimeoutError') {
+        setMessage('응답 시간이 초과됐습니다. 승인 이력에서 승인 상태를 확인해 주세요.')
+      } else {
+        setMessage(error instanceof Error ? error.message : '요청을 처리하지 못했습니다.')
+      }
+    }
     finally { setRunning(false) }
   }
 
   return <div className="grid gap-3 rounded-lg border border-slate-200 p-4">
     <h2>AI 코드 변경</h2>
     {message && <p role="status">{message}</p>}
-    {!targets.length && <p>이 프로젝트에 등록된 AI 코드 변경 대상이 없습니다.</p>}
+    {loading && <p role="status">자가개발 대상과 개선 제안을 불러오는 중입니다.</p>}
+    {!loading && !message && !targets.length && <p>이 프로젝트에는 등록된 변경 대상이 없습니다. 데모를 실행하려면 위에서 가상 프로젝트를 선택하세요.</p>}
     {!!targets.length && <form className="grid gap-3" onSubmit={event => {
       event.preventDefault()
       if (!selected) return
@@ -81,7 +94,7 @@ export function AIDevelopment({project, token}: {project: string; token: string}
         setPreview(next)
       })
     }}>
-      {!proposals.length && <p>VOC·개선 제안에서 검토 대기 제안을 먼저 만들어 주세요.</p>}
+      {!proposals.length && <p><a className="underline" href="#voc">고객 의견에서 개선 제안 만들기</a></p>}
       <div className="grid gap-2 sm:grid-cols-2">
         <label className="grid gap-1">검토 대기 제안<select className={style} required value={proposal}
           onChange={e => {setProposal(e.target.value); setPreview(null)}}>
@@ -109,7 +122,7 @@ export function AIDevelopment({project, token}: {project: string; token: string}
         {selected?.path.endsWith('/percent.py') && <Button type="button" variant="outline" onClick={() => {
           setTask(example); setPreview(null)
         }}>예시 지시 넣기</Button>}
-        <Button type="submit" disabled={running}>승인 내용 확인</Button>
+        <Button type="submit" disabled={running || !proposals.length}>승인 내용 확인</Button>
       </div>
     </form>}
     {preview && !approval && <div className="grid gap-2">

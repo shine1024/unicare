@@ -11,6 +11,11 @@ PK는 UUID, 시각은 UTC `timestamptz`를 사용한다. 테넌트 소유 테이
 | collector_identity / snapshot | 키 ID, 허용 환경·자산, 폐기 시각. 스냅샷은 인증된 송신자, 외부 snapshot_id, digest, 수집·저장 시각, 스키마, 부분 수집 오류. 고객과 snapshot_id 고유 |
 | version_evidence | 종류, scope, component_id, 대상 installation/service/artifact, raw/normalized 값, 출처 URI 또는 파일 경로, source record, observed_at, confidence. 신규 관측은 append-only |
 | risk_finding | CVE/EOS/compatibility, 판정·심각도·상태, 연결 증거, 출처 버전 및 평가 시각, fingerprint 고유. 예외 승인과 만료 별도 |
+| advisory | 취약점 번호 고유, 같은 릴리스로 해결되는 관련 번호, 구성요소, 계열별 영향 범위, 영향 없는 계열, 조치 방법·임시 완화·출처. 공개 취약점 정보라 고객 소유가 아닌 공통 데이터 |
+| agent_draft | 종류, 제목, 보고, 확인할 점, 등록 내용, 상태(pending/approved/rejected), 검토 의견·결과·시각. 여러 고객에 걸칠 수 있어 고객 역할은 읽을 수 없음 |
+| watch_run | 점검 기간, 구성요소, 점검하지 않은 구성요소, 후보, 제출 번호, 오류, 보고. 오류가 있으면 다음 점검이 같은 기간을 다시 확인 |
+| action | 대상 자산·컴포넌트·instance_key, 취약점 번호, 등록 당시 버전, 조치 버전, 담당자·예정일·상태, 적용 버전·작업자·작업 시각. 대상과 취약점 조합 고유, 종료 상태에만 closed_at |
+| version_change | 변경 전후 버전, 사유, 작업자, 검증 결과, 연결된 조치와 version_evidence. append-only. 현재 버전은 별도로 저장하지 않고 최신 installed 근거에서 읽음 |
 | contact / project_contact | 연락처와 검증된 이메일·Slack 식별자. 프로젝트 연결에 이메일·Slack 플래그와 행 버전 보관. 프로젝트+연락처 고유 |
 | domain_event / notification_delivery | outbox payload와 상태. event_id+project_contact_id+channel 고유. 재시도 시 최신 유효 권한/수신 설정 확인 |
 | voc / proposal | VOC 출처·우선순위·상태·변경 기록. 제안은 근거 참조·효과·리스크·수용 기준과 리뷰 결과. 원문 반출 범위는 권한 적용 |

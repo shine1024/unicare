@@ -1,8 +1,17 @@
 import { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
+import { Button } from './components/ui/button'
 import { Inventory } from './inventory'
+import { Actions, EnvironmentTable } from './ledger'
+import { Advisories } from './advisories'
+import { ReviewInbox } from './reviews'
 import { activeSection, Navigation, sections } from './navigation'
 import './style.css'
+
+const unavailable = {
+  reports: '고객사별 보고서와 내보내기 기능은 준비 중입니다.',
+  settings: '사용자 권한, 수집 정책, 외부 연동 설정은 준비 중입니다.',
+} as const
 
 function App() {
   const [section, setSection] = useState(activeSection)
@@ -42,14 +51,21 @@ function App() {
       <Navigation section={section} />
       <main>
       <h1>{sections[section]}</h1>
+      {section === 'overview' && <ReviewInbox />}
       {section === 'overview' && <section aria-labelledby="status">
         <h2 id="status">서비스 상태</h2>
         <p role="status">{status}</p>
-        <button onClick={() => { setStatus('확인 중'); setCheck(check + 1) }}>
+        <div><Button variant="outline" onClick={() => { setStatus('확인 중'); setCheck(check + 1) }}>
           다시 확인
-        </button>
+        </Button></div>
       </section>}
-      <Inventory section={section} />
+      {section in unavailable && (
+        <section><p>{unavailable[section as keyof typeof unavailable]}</p></section>
+      )}
+      {section === 'components' && <EnvironmentTable />}
+      {section === 'vulnerabilities' && <Advisories />}
+      {section === 'actions' && <Actions />}
+      <div hidden={section in unavailable || ['overview', 'actions', 'vulnerabilities'].includes(section)}><Inventory section={section} /></div>
       </main>
     </div>
   )

@@ -8,7 +8,7 @@ import {
 
 import type { Section } from './navigation'
 import { AIDevelopment } from './ai-development'
-import { Operations } from './operations'
+import { Operations, riskKinds } from './operations'
 import { Button } from './components/ui/button'
 
 type Approval = { id: string; subject_hash: string; dispatch_state: string; job_id: string | null }
@@ -30,13 +30,14 @@ const labels: Record<string, string> = {
 }
 const states = { current: '최신', conflicting: '상충', stale: '오래된 근거', missing: '근거 없음' }
 
-function useList<T>(token: string, path: string, refresh = 0) {
-  const key = JSON.stringify([token, path, refresh])
+function useList<T>(path: string, refresh = 0) {
+  const key = JSON.stringify([path, refresh])
   const [result, setResult] = useState<Result<T>>({ key: '', rows: [], error: '' })
 
   useEffect(() => {
-    if (!token || !path) return
+    if (!path) return
     const controller = new AbortController()
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(12_000)])
     async function load() {
       const rows: T[] = []
       let cursor: string | null = null
@@ -44,9 +45,11 @@ function useList<T>(token: string, path: string, refresh = 0) {
         const query = new URLSearchParams({ limit: '200' })
         if (cursor) query.set('cursor', cursor)
         const response = await fetch(`/api/v1/${path}?${query}`, {
-          signal: controller.signal,
-          headers: { Authorization: `Bearer ${token}` },
+          signal,
         })
+        if (response.status === 401 && path === 'customers') {
+          throw new Error('로컬 개발 서버의 인증 설정을 확인하세요. (401)')
+        }
         if (!response.ok) throw new Error(`조회 실패 (${response.status})`)
         const page: Page<T> = await response.json()
         rows.push(...page.items)
@@ -55,12 +58,13 @@ function useList<T>(token: string, path: string, refresh = 0) {
       if (!controller.signal.aborted) setResult({ key, rows, error: '' })
     }
     load().catch((error: Error) => {
-      if (!controller.signal.aborted) setResult({ key, rows: [], error: error.message })
+      if (!controller.signal.aborted) setResult({ key, rows: [], error: error.name === 'TimeoutError' ? '조회 시간이 초과됐습니다. 새로고침해 주세요.' : error.message })
     })
     return () => controller.abort()
-  }, [key, path, refresh, token])
+  }, [key, path, refresh])
 
-  return result.key === key ? result : { rows: [], error: '' }
+  if (result.key === key) return { ...result, loading: false }
+  return { rows: [], error: '', loading: Boolean(path) }
 }
 
 const column = createColumnHelper<TableRow>()
@@ -82,41 +86,58 @@ const columns = [
 
 const selectStyle = 'w-full rounded-md border border-slate-300 bg-white px-2 py-1.5'
 
-function ScopeSelect({ label, options, value, onChange }: {
+function ScopeChoice({ label, options, value, onChange }: {
   label: string; options: Entity[]; value: string; onChange: (id: string) => void
 }) {
+  if (options.length <= 1) return null
   return (
-    <label className="grid gap-1 text-sm">
-      {label}
-      <select className={selectStyle} value={value} onChange={e => onChange(e.target.value)} disabled={!options.length}>
-        <option value="">선택</option>
-        {options.map(item => <option value={item.id} key={item.id}>{item.name}</option>)}
-      </select>
-    </label>
+    <fieldset className="scope-choice">
+      <legend>{label}</legend>
+      <div>
+        {options.map(item => (
+          <Button key={item.id} type="button" variant={value === item.id ? 'default' : 'outline'}
+            aria-pressed={value === item.id} onClick={() => onChange(item.id)}>
+            {item.name}
+          </Button>
+        ))}
+      </div>
+    </fieldset>
   )
 }
 
+function selectedScope(options: Entity[], selection: string) {
+  return options.find(item => item.id === selection) ?? (options.length === 1 ? options[0] : undefined)
+}
+
 export function Inventory({ section }: {section: Section}) {
-  const [token, setToken] = useState('')
-  const [draft, setDraft] = useState('')
-  const [customer, setCustomer] = useState('')
-  const [project, setProject] = useState('')
-  const [environment, setEnvironment] = useState('')
+  const [selectedCustomer, setCustomer] = useState('')
+  const [selectedProject, setProject] = useState('')
+  const [selectedEnvironment, setEnvironment] = useState('')
   const [service, setService] = useState('')
-  const [asset, setAsset] = useState('')
+  const [selectedAsset, setAsset] = useState('')
   const [refresh, setRefresh] = useState(0)
   const [uploadStatus, setUploadStatus] = useState('')
   const [uploading, setUploading] = useState(false)
-  const customers = useList<Entity>(token, 'customers')
-  const projects = useList<Entity>(token, customer && `customers/${customer}/projects`)
-  const environments = useList<Entity>(token, project && `projects/${project}/environments`)
-  const services = useList<Entity>(token, environment && `environments/${environment}/services`)
-  const assets = useList<Entity>(token, service ? `services/${service}/assets` : environment && `environments/${environment}/assets`)
-  const approvals = useList<Approval>(token, section === 'approvals' && project ? `projects/${project}/development-approvals` : '')
-  const releases = useList<Release>(token, section === 'releases' && project ? `projects/${project}/synthetic-releases` : '')
-  const deployments = useList<Deployment>(token, section === 'releases' && project ? `projects/${project}/synthetic-deployments` : '')
-  const components = useList<Entity>(token, customer && `customers/${customer}/components`, refresh)
-  const versions = useList<VersionEntry>(token, asset && `assets/${asset}/versions`, refresh)
+  const riskKind = section in riskKinds ? riskKinds[section as keyof typeof riskKinds] : undefined
+  const customers = useList<Entity>('customers')
+  const activeCustomer = selectedScope(customers.rows, selectedCustomer)
+  const customer = activeCustomer?.id ?? ''
+  const projects = useList<Entity>(customer && `customers/${customer}/projects`)
+  const activeProject = selectedScope(projects.rows, selectedProject)
+  const project = activeProject?.id ?? ''
+  const showAssets = section === 'assets' || section === 'components'
+  const environments = useList<Entity>(showAssets && project ? `projects/${project}/environments` : '')
+  const activeEnvironment = selectedScope(environments.rows, selectedEnvironment)
+  const environment = activeEnvironment?.id ?? ''
+  const services = useList<Entity>(environment && `environments/${environment}/services`)
+  const assets = useList<Entity>(environment ? (service ? `services/${service}/assets` : `environments/${environment}/assets`) : '')
+  const approvals = useList<Approval>(section === 'approvals' && project ? `projects/${project}/development-approvals` : '')
+  const releases = useList<Release>(section === 'releases' && project ? `projects/${project}/synthetic-releases` : '')
+  const deployments = useList<Deployment>(section === 'releases' && project ? `projects/${project}/synthetic-deployments` : '')
+  const activeAsset = selectedScope(assets.rows, selectedAsset)
+  const asset = activeAsset?.id ?? ''
+  const components = useList<Entity>(section === 'components' && customer ? `customers/${customer}/components` : '', refresh)
+  const versions = useList<VersionEntry>(asset && `assets/${asset}/versions`, refresh)
   const error = [customers, projects, environments, services, assets, components, versions, approvals, releases, deployments].find(result => result.error)?.error
   const names = new Map(components.rows.map(component => [component.id, component.name]))
   const rows = versions.rows.flatMap(entry => entry.installations.flatMap(installation =>
@@ -132,31 +153,47 @@ export function Inventory({ section }: {section: Section}) {
 
   return (
     <section className="grid gap-4" aria-labelledby="scope">
-      <h2 id="scope">조회 범위</h2>
-      <form className="flex flex-wrap items-end gap-2" onSubmit={event => {
-        event.preventDefault()
-        setToken(draft.trim())
-        setCustomer(''); setProject(''); setEnvironment(''); setService(''); setAsset('')
-      }}>
-        <label className="grid gap-1 text-sm">
-          로컬 개발 토큰
-          <input className={selectStyle} value={draft} onChange={event => setDraft(event.target.value)}
-            type="password" autoComplete="off" required />
-        </label>
-        <Button type="submit">연결</Button>
-      </form>
-      {token && <div className="grid gap-2 sm:grid-cols-5">
-        <ScopeSelect label="고객사" options={customers.rows} value={customer}
+      <h2 id="scope">{section === 'components' ? '버전 근거 상세' : '작업 범위'}</h2>
+      {customers.loading && <p role="status">고객사 목록을 불러오는 중입니다.</p>}
+      {!customers.loading && !customers.error && !customers.rows.length && <p>등록된 고객사가 없습니다.</p>}
+      {customers.rows.length > 0 && <>
+        <ScopeChoice label="고객사 선택" options={customers.rows} value={customer}
           onChange={id => { setCustomer(id); setProject(''); setEnvironment(''); setService(''); setAsset('') }} />
-        <ScopeSelect label="프로젝트" options={projects.rows} value={project}
+        <ScopeChoice label="프로젝트 선택" options={projects.rows} value={project}
           onChange={id => { setProject(id); setEnvironment(''); setService(''); setAsset('') }} />
-        <ScopeSelect label="환경" options={environments.rows} value={environment}
-          onChange={id => { setEnvironment(id); setService(''); setAsset('') }} />
-        <ScopeSelect label="서비스" options={services.rows} value={service}
-          onChange={id => { setService(id); setAsset('') }} />
-        <ScopeSelect label="자산" options={assets.rows} value={asset} onChange={setAsset} />
-      </div>}
-      {section === 'collect' && token && <form className="flex flex-wrap items-end gap-2" onSubmit={async event => {
+        {activeCustomer && <p className="scope-summary">
+          {activeCustomer.name}{activeProject && <> / <strong>{activeProject.name}</strong></>}
+        </p>}
+        {projects.loading && <p role="status">프로젝트를 불러오는 중입니다.</p>}
+        {customer && !projects.loading && !projects.error && !projects.rows.length && <p>이 고객사에 등록된 프로젝트가 없습니다.</p>}
+        {showAssets && project && <>
+          {(environments.loading || assets.loading) && <p role="status">환경과 자산을 불러오는 중입니다.</p>}
+          {!environments.loading && !environments.error && !environments.rows.length && (
+            <p>선택한 프로젝트에 등록된 환경이 없습니다. 위에서 다른 프로젝트를 선택할 수 있습니다.</p>
+          )}
+          {environment && !assets.loading && !assets.error && !assets.rows.length && (
+            <p>선택한 범위에 등록된 자산이 없습니다.</p>
+          )}
+          <ScopeChoice label="환경 선택" options={environments.rows} value={environment}
+            onChange={id => { setEnvironment(id); setService(''); setAsset('') }} />
+          {services.rows.length > 1 && <details>
+            <summary>서비스로 자산 좁히기</summary>
+            <label className="grid gap-1 text-sm">
+              서비스
+              <select className={selectStyle} value={service}
+                onChange={e => { setService(e.target.value); setAsset('') }}>
+                <option value="">전체 서비스</option>
+                {services.rows.map(item => <option value={item.id} key={item.id}>{item.name}</option>)}
+              </select>
+            </label>
+          </details>}
+          <ScopeChoice label="자산 선택" options={assets.rows} value={asset} onChange={setAsset} />
+          {activeEnvironment && <p className="scope-summary">
+            {activeEnvironment.name}{activeAsset && <> / <strong>{activeAsset.name}</strong></>}
+          </p>}
+        </>}
+      </>}
+      {section === 'assets' && <form className="flex flex-wrap items-end gap-2" onSubmit={async event => {
         event.preventDefault()
         const form = event.currentTarget
         const file = new FormData(form).get('snapshot')
@@ -169,7 +206,7 @@ export function Inventory({ section }: {section: Section}) {
         try {
           const response = await fetch('/api/v1/inventory/snapshots', {
             method: 'POST',
-            headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+            headers: { 'Content-Type': 'application/json' },
             body: file,
           })
           if (!response.ok) throw new Error(`가져오기 실패 (${response.status})`)
@@ -189,13 +226,15 @@ export function Inventory({ section }: {section: Section}) {
         <Button type="submit" disabled={uploading}>가져오기</Button>
         <p role="status">{uploadStatus}</p>
       </form>}
-      {!token && <p>로컬 개발 토큰으로 연결하면 고객사 데이터를 조회할 수 있습니다.</p>}
-      {token && !project && !['overview', 'inventory', 'collect'].includes(section)
+      {!project && !['overview', 'projects', 'assets', 'components'].includes(section)
         && <p>먼저 고객사와 프로젝트를 선택하세요.</p>}
-      {project && token && (section === 'risk' || section === 'contacts' || section === 'voc')
-        && <Operations key={JSON.stringify([token, project])} token={token} project={project} section={section} />}
+      {project && (riskKind || section === 'projects' || section === 'voc')
+        && <Operations key={JSON.stringify([project, section])} project={project}
+          section={riskKind ? 'risk' : section === 'projects' ? 'contacts' : 'voc'} riskKind={riskKind} />}
+      {(section === 'studio' || section === 'approvals') && project && (
+        <AIDevelopment key={project} project={project} />
+      )}
       {section === 'approvals' && project && <>
-        <AIDevelopment key={JSON.stringify([token, project])} project={project} token={token} />
         <h2>개발 승인 이력</h2>
         {!approvals.rows.length && !error && <p>등록된 승인 기록이 없습니다.</p>}
         <ul className="grid gap-2">{approvals.rows.map(item => <li key={item.id} className="break-all">
@@ -219,8 +258,9 @@ export function Inventory({ section }: {section: Section}) {
         </li>)}</ul>
       </>}
       {error && <p role="alert">{error}</p>}
-      {section === 'inventory' && asset && !error && !rows.length && <p role="status">표시할 버전 근거가 없습니다.</p>}
-      {section === 'inventory' && !!rows.length && (
+      {section === 'components' && versions.loading && <p role="status">버전 근거를 불러오는 중입니다.</p>}
+      {section === 'components' && asset && !versions.loading && !error && !rows.length && <p role="status">표시할 버전 근거가 없습니다.</p>}
+      {section === 'components' && !!rows.length && (
         <div className="overflow-x-auto">
           <table className="w-full text-left text-sm">
             <thead>{table.getHeaderGroups().map(group => (

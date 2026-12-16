@@ -3,7 +3,7 @@ from sqlalchemy import create_engine, pool
 
 from apps.api.app.config import database_url
 from apps.api.app.inventory_model import metadata
-from apps.api.app import operations_model  # noqa: F401
+from apps.api.app import ledger_model, operations_model  # noqa: F401
 
 
 def run_migrations():

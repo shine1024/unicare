@@ -9,6 +9,7 @@ from sqlalchemy.dialects.postgresql import insert
 
 from . import inventory_model as model
 from .inventory import decode_cursor, encode_cursor, lookup, transaction
+from .ledger import confirm_collected
 from .local_identity import Identity, identity
 
 router = APIRouter(prefix="/api/v1", tags=["versions"])
@@ -36,9 +37,13 @@ class Evidence(BaseModel):
 
 
 def record_evidence(connection, asset, body):
-    return connection.execute(insert(table).values(
-        id=uuid4(), customer_id=asset.customer_id, asset_id=asset.id, **body.model_dump(),
-    ).on_conflict_do_nothing().returning(table.c.id)).scalar_one_or_none()
+    evidence = {"id": uuid4(), "customer_id": asset.customer_id, "asset_id": asset.id, **body.model_dump()}
+    saved = connection.execute(
+        insert(table).values(**evidence).on_conflict_do_nothing().returning(table.c.id)
+    ).scalar_one_or_none()
+    if saved is not None and body.kind == VersionKind.installed:
+        confirm_collected(connection, evidence)
+    return saved
 
 
 @router.post("/assets/{id}/versions", status_code=201, responses={200: {"description": "Duplicate observation"}})

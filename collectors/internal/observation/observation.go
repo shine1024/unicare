@@ -34,6 +34,14 @@ func Synthetic(fixture, keyPath, keyID, mode string) ([]byte, error) {
 		return nil, errors.New("invalid JSON fixture")
 	}
 
+	return Sign(payload, keyPath, keyID, mode)
+}
+
+// Sign stamps a payload with a new snapshot ID, mode and time, and signs the exact bytes.
+func Sign(payload map[string]json.RawMessage, keyPath, keyID, mode string) ([]byte, error) {
+	if keyID == "" || (mode != "agent" && mode != "collector") {
+		return nil, errors.New("a key ID and supported collection mode are required")
+	}
 	var random [16]byte
 	if _, err := rand.Read(random[:]); err != nil {
 		return nil, err

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { request } from './api'
 import { Button } from './components/ui/button'
 
 type Contact = {
@@ -6,7 +7,17 @@ type Contact = {
   notify_email: boolean; notify_slack: boolean; email_verified?: boolean; slack_verified?: boolean
 }
 type Voc = { id: string; title: string; summary: string; state: string }
-type Risk = { id: string; kind: string; rule_id: string; severity: string; status: string; reason: string }
+type Risk = {
+  id: string; rule_id: string; rule_version: number; source: string; status: string; reason: string
+}
+
+export const riskKinds = {
+  vulnerabilities: 'cve',
+  lifecycle: 'eos',
+  compatibility: 'compatibility',
+} as const
+
+type RiskKind = typeof riskKinds[keyof typeof riskKinds]
 type Proposal = { id: string; title: string; state: string; effect: string; risk: string; acceptance: string }
 
 const blank = (): Contact => ({name: '', email: null, slack_id: null, notify_email: false, notify_slack: false})
@@ -17,41 +28,64 @@ const stateLabel: Record<string, string> = {
 }
 const input = 'rounded-md border border-slate-300 px-2 py-1.5'
 
-async function request<T>(token: string, path: string, init: RequestInit = {}) {
-  const response = await fetch(`/api/v1/${path}`, {
-    ...init, headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', ...init.headers },
-  })
-  const result = await response.json()
-  if (!response.ok) throw new Error(result.message || `HTTP ${response.status}`)
-  return {data: result as T, tag: response.headers.get('ETag') ?? ''}
-}
-
-export function Operations({token, project, section}: {token: string; project: string; section: 'risk' | 'contacts' | 'voc'}) {
+export function Operations({project, section, riskKind}: {
+  project: string; section: 'risk' | 'contacts' | 'voc'; riskKind?: RiskKind
+}) {
   const [contacts, setContacts] = useState<{key: string; value: Contact}[]>([])
   const [etag, setEtag] = useState('')
   const [risks, setRisks] = useState<Risk[]>([])
   const [voc, setVoc] = useState<Voc[]>([])
   const [proposals, setProposals] = useState<Proposal[]>([])
-  const [status, setStatus] = useState('')
+  const [status, setStatus] = useState('조회 중')
+  const [loaded, setLoaded] = useState(false)
   const [busy, setBusy] = useState(false)
   const prefix = `projects/${project}`
-  const getContacts = () => request<{rows: Contact[]}>(token, `${prefix}/contacts`)
-  const getLists = () => Promise.all([
-    request<{items: Risk[]}>(token, `${prefix}/risks`),
-    request<{items: Voc[]}>(token, `${prefix}/voc`),
-    request<{items: Proposal[]}>(token, `${prefix}/proposals`),
+  async function getRisks(signal?: AbortSignal) {
+    const items: Risk[] = []
+    let cursor: string | null = null
+    do {
+      const query = new URLSearchParams({limit: '200'})
+      if (riskKind) query.set('kind', riskKind)
+      if (cursor) query.set('cursor', cursor)
+      const {data} = await request<{items: Risk[]; next_cursor: string | null}>(
+        `${prefix}/risks?${query}`, {signal},
+      )
+      items.push(...data.items)
+      cursor = data.next_cursor
+    } while (cursor)
+    return items
+  }
+
+  const getVoc = (signal?: AbortSignal) => Promise.all([
+    request<{items: Voc[]}>(`${prefix}/voc`, {signal}),
+    request<{items: Proposal[]}>(`${prefix}/proposals`, {signal}),
   ])
 
   useEffect(() => {
-    let active = true
-    Promise.all([getContacts(), getLists()]).then(([saved, [risk, requests, drafts]]) => {
-      if (!active) return
-      setContacts(saved.data.rows.map(value => ({key: value.id!, value})))
-      setEtag(saved.tag)
-      setRisks(risk.data.items); setVoc(requests.data.items); setProposals(drafts.data.items)
-    }).catch((error: Error) => { if (active) setStatus(error.message) })
-    return () => { active = false }
-  }, [token, project])
+    const controller = new AbortController()
+    const {signal} = controller
+    async function load() {
+      if (section === 'contacts') {
+        const saved = await request<{rows: Contact[]}>(`${prefix}/contacts`, {signal})
+        if (signal.aborted) return
+        setContacts(saved.data.rows.map(value => ({key: value.id!, value})))
+        setEtag(saved.tag)
+      } else if (section === 'risk') {
+        const items = await getRisks(signal)
+        if (signal.aborted) return
+        setRisks(items)
+      } else {
+        const [requests, drafts] = await getVoc(signal)
+        if (signal.aborted) return
+        setVoc(requests.data.items)
+        setProposals(drafts.data.items)
+      }
+      setLoaded(true)
+      setStatus('')
+    }
+    load().catch((error: Error) => { if (!signal.aborted) setStatus(error.message) })
+    return () => controller.abort()
+  }, [project, section, riskKind])
 
   async function perform(action: () => Promise<void>, message: string) {
     setBusy(true)
@@ -61,8 +95,8 @@ export function Operations({token, project, section}: {token: string; project: s
   }
 
   async function refresh() {
-    const [risk, requests, drafts] = await getLists()
-    setRisks(risk.data.items); setVoc(requests.data.items); setProposals(drafts.data.items)
+    const [requests, drafts] = await getVoc()
+    setVoc(requests.data.items); setProposals(drafts.data.items)
   }
 
   function editContact(key: string, edit: Partial<Contact>) {
@@ -72,18 +106,20 @@ export function Operations({token, project, section}: {token: string; project: s
   return <div className="grid gap-5 border-t border-slate-200 pt-4">
     <p role="status">{status}</p>
     {section === 'risk' && <div className="grid gap-2">
-      <h3 className="font-semibold">기술 리스크</h3>
-      <div><Button disabled={busy} onClick={() => perform(async () => {
-        await request(token, `${prefix}/risks/evaluate`, {method: 'POST'}); await refresh()
-      }, '합성 규칙으로 평가했습니다.')}>리스크 평가</Button></div>
-      <ul className="grid gap-1">{risks.map(risk => <li key={risk.id}>
-        {risk.kind.toUpperCase()} · {stateLabel[risk.status]} · {risk.reason}
+      <div><Button disabled={busy || !loaded} onClick={() => perform(async () => {
+        await request(`${prefix}/risks/evaluate`, {method: 'POST'})
+        setRisks(await getRisks())
+      }, '프로젝트 전체를 합성 규칙으로 평가했습니다.')}>프로젝트 리스크 평가</Button></div>
+      {loaded && !risks.length && <p>이 유형의 평가 결과가 없습니다.</p>}
+      <ul className="grid gap-2">{risks.map(risk => <li key={risk.id}>
+        <strong>{stateLabel[risk.status] ?? risk.status}</strong> · {risk.reason}
+        <p>규칙 {risk.rule_id} · 버전 {risk.rule_version} · 출처 {risk.source}</p>
       </li>)}</ul>
     </div>}
     {section === 'contacts' && <form className="grid gap-2" onSubmit={event => {
       event.preventDefault()
       void perform(async () => {
-        const saved = await request<{rows: Contact[]}>(token, `${prefix}/contacts`, {
+        const saved = await request<{rows: Contact[]}>(`${prefix}/contacts`, {
           method: 'PUT', headers: {'If-Match': etag},
           body: JSON.stringify({rows: contacts.map(({value: {email_verified, slack_verified, ...value}}) => value)}),
         })
@@ -115,7 +151,7 @@ export function Operations({token, project, section}: {token: string; project: s
       const form = event.currentTarget
       const data = new FormData(form)
       void perform(async () => {
-        await request(token, `${prefix}/voc`, {method: 'POST',
+        await request(`${prefix}/voc`, {method: 'POST',
           body: JSON.stringify({title: data.get('title'), summary: data.get('summary'), source: 'manual'})})
         form.reset(); await refresh()
       }, 'VOC를 등록했습니다.')
@@ -129,12 +165,12 @@ export function Operations({token, project, section}: {token: string; project: s
       {voc.map(item => <li className="flex flex-wrap items-center gap-2" key={item.id}>
         <span>{item.title} · {stateLabel[item.state]}</span>
         {nextState[item.state] && <Button variant="outline" disabled={busy} onClick={() => perform(async () => {
-          await request(token, `voc/${item.id}/state`, {method: 'PATCH',
+          await request(`voc/${item.id}/state`, {method: 'PATCH',
             body: JSON.stringify({state: nextState[item.state], reason: '운영 화면에서 상태 변경'})})
           await refresh()
         }, 'VOC 상태를 변경했습니다.')}>{stateLabel[nextState[item.state]]}</Button>}
         <Button variant="outline" disabled={busy} onClick={() => perform(async () => {
-          await request(token, `voc/${item.id}/proposals`, {method: 'POST'}); await refresh()
+          await request(`voc/${item.id}/proposals`, {method: 'POST'}); await refresh()
         }, '가짜 어댑터가 개선 제안 초안을 만들었습니다.')}>개선 제안</Button>
       </li>)}
     </ul>

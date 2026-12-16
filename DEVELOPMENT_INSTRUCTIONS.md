@@ -108,12 +108,12 @@ P0 준비를 완료한 뒤 활성화한 Python 환경에서 최신 마이그레�
 ```sh
 python -m alembic upgrade head
 export UNICARE_LOCAL_AUTH=1
-export UNICARE_LOCAL_TOKEN_CUSTOMER_A="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
-python -m apps.api.app.seed_local
+export UNICARE_LOCAL_TOKEN_ADMIN="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
+python -m apps.api.app.seed_ledger
 python -m uvicorn apps.api.app.main:app --host 127.0.0.1 --port 8000
 ```
 
-다른 터미널에서 `npm --prefix apps/web ci`, `npm --prefix apps/web run dev -- --host 127.0.0.1`을 실행한다. 화면에 로컬 토큰을 입력한 뒤 가상 고객 A → 가상 프로젝트 → 테스트 환경 → 예시 서비스 서버를 선택한다. 합성 데이터의 여섯 가지 버전 근거와 설치·실행 불일치를 확인할 수 있다. 위 셸의 토큰은 프로세스를 기동하기 전에 확인해 로컬 화면에서만 사용한다.
+같은 `UNICARE_LOCAL_TOKEN_ADMIN`을 설정한 다른 터미널에서 `npm --prefix apps/web ci`, `npm --prefix apps/web run dev -- --host 127.0.0.1`을 실행한다. 화면에는 토큰을 입력하지 않는다. POC 동안 로컬 개발 서버가 API 요청에 토큰을 붙이며, 토큰은 브라우저로 전달되지 않는다. 후보가 한 곳이면 자동 선택되고, 여러 곳이면 해당 고객·프로젝트·환경·자산 버튼에서 가상 고객 A와 가상 프로젝트, 테스트 환경과 예시 서비스 서버를 선택한다. **구성요소·버전**에서 합성 데이터의 여섯 가지 버전 근거와 설치·실행 불일치를 확인할 수 있다. **조치 관리**에서 **작업 완료**를 기록하고 **정보 갱신**에서 실제 버전을 확인하면 현재 버전, 변경 이력과 완료 건수가 함께 바뀐다.
 
 Go 1.26 환경에서 수동 수집 파일을 만든다. 개인 키와 스냅샷은 저장소 밖의 임시 디렉터리에 보관한다. 로컬 공개키 등록은 로컬 인증과 loopback DB를 요구한다.
 
@@ -126,11 +126,22 @@ python -m apps.api.app.register_local_key collector "$key_id" d5a087ed-a3bd-4ad7
 (cd collectors && go run ./cmd/collector collect --fixture ../examples/snapshot-payload.json --key "$demo_dir/key" --key-id "$key_id" --out "$demo_dir/snapshot.json")
 ```
 
-화면의 **서명된 Collector 파일**에 위 JSON을 가져온다. 동일 파일은 다시 적재되지 않는다. 상주 Agent를 시험할 때는 별도 키 쌍을 `agent` 모드로 등록하고 `go run ./cmd/agent --fixture ../examples/snapshot-payload.json --key … --key-id … --spool …`를 collectors에서 실행한다. Agent와 Collector는 현재 합성 Probe를 사용한다. 실제 OS 탐지 Probe·서비스 등록·키 배포는 고객 환경 검증 시 확정한다.
+**자산·수집 → 서명된 Collector 파일**에 위 JSON을 가져온다. 동일 파일은 다시 적재되지 않는다. 상주 Agent를 시험할 때는 별도 키 쌍을 `agent` 모드로 등록하고 `go run ./cmd/agent --fixture ../examples/snapshot-payload.json --key … --key-id … --spool …`를 collectors에서 실행한다. Agent와 Collector는 현재 합성 Probe를 사용한다. 실제 OS 탐지 Probe·서비스 등록·키 배포는 고객 환경 검증 시 확정한다.
+
+### 관리대장 엑셀 가져오기
+
+[D-10](docs/DECISIONS.md)에 따라 별도 로컬 DB를 사용한다. API 프로세스에도 같은 `UNICARE_DATABASE_URL`을 설정한다. 다시 실행하면 새 행만 추가하고 화면에서 바꾼 내용은 덮어쓰지 않는다. 엑셀 내용이 서로 맞지 않는 조치는 `확인 필요`로 출력하고 완료 처리하지 않는다.
+
+```sh
+docker compose --env-file .env exec -T db psql -U unicare -d unicare -c 'CREATE DATABASE unicare_poc'
+export UNICARE_LOCAL_AUTH=1 UNICARE_DATABASE_URL=postgresql+psycopg://unicare:unicare_local_only@127.0.0.1:55432/unicare_poc
+python -m alembic upgrade head
+python -m apps.api.app.import_workbook <관리대장.xlsx>
+```
 
 ## P2 로컬 확인
 
-P1 검증 절차로 가상 프로젝트를 연 뒤 기술 리스크의 **리스크 평가**를 실행한다. 현재 규칙과 데이터 공급원은 합성이다. 담당자를 추가하고 저장한 뒤 로컬 관리자만 `POST /api/v1/contacts/{id}/verify-local`로 합성 수신처를 확인한다. 연락처를 다시 조회하고 이메일과 Slack을 선택한다. VOC를 등록하고 상태를 변경한 뒤 `POST /api/v1/projects/{id}/notifications/fake-drain`으로 가짜 전달 건수를 확인한다. 개선 제안은 합성 어댑터로 생성되며 검토함에 표시한다.
+P1 검증 절차로 가상 프로젝트를 연 뒤 **지원 수명**, **호환성** 중 한 곳에서 **프로젝트 리스크 평가**를 실행한다. 각 메뉴에는 해당 유형의 결과가 표시되며, 규칙과 데이터 공급원은 합성이다. **프로젝트**에서 담당자를 추가하고 저장한 뒤 로컬 관리자만 `POST /api/v1/contacts/{id}/verify-local`로 합성 수신처를 확인한다. 연락처를 다시 조회하고 이메일과 Slack을 선택한다. VOC를 등록하고 상태를 변경한 뒤 `POST /api/v1/projects/{id}/notifications/fake-drain`으로 가짜 전달 건수를 확인한다. 개선 제안은 합성 어댑터로 생성되며 검토함에 표시한다.
 
 ## P3 로컬 확인
 
@@ -162,7 +173,7 @@ GitHub 연동을 검증하려면 정책의 `github_repository`, `UNICARE_ENABLE_
 
 ## 7단계 AI 코드 변경 데모
 
-로컬 Web의 **VOC·개선 제안 → 개발 승인 → AI 코드 변경**에서 사용할 수 있다. 승인자는 변경할 파일, 기준 커밋, 도구, 검증 조건, 작업 지시를 확인한다. **개발 승인 → AI 개발 실행 → 변경 diff·테스트 검토 → 결과 승인 후 로컬 브랜치 발행**을 차례로 수행한다.
+로컬 Web의 **고객 의견**에서 개선 제안을 만든 뒤 **승인 이력** 또는 **자가개발**의 **AI 코드 변경**을 사용한다. 승인자는 변경할 파일, 기준 커밋, 도구, 검증 조건, 작업 지시를 확인한다. **개발 승인 → AI 개발 실행 → 변경 diff·테스트 검토 → 결과 승인 후 로컬 브랜치 발행**을 차례로 수행한다.
 
 ```sh
 python3 scripts/setup-code-demo.py /tmp/unicare-code-demo

@@ -10,7 +10,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.security import HTTPAuthorizationCredentials
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, ValidationError
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 
 from . import inventory_model as model
@@ -35,6 +35,8 @@ class Envelope(Input):
 
 class Observation(Input):
     component_key: str = Field(min_length=5, max_length=200, pattern=r"^pkg:\S+$")
+    # The ledger's name for the component (JDK, Tomcat, OS), so collected versions land in the same row.
+    component_name: str | None = Field(None, min_length=1, max_length=200)
     instance_key: str = Field(min_length=1, max_length=80)
     version_type: Literal["installed", "running"]
     raw_version: str = Field(min_length=1, max_length=200)
@@ -43,9 +45,10 @@ class Observation(Input):
 
 class Snapshot(Input):
     snapshot_id: UUID
-    customer_id: UUID
-    environment_id: UUID
-    asset_id: UUID
+    # A registered key belongs to one asset, so an installed collector need not know internal IDs.
+    customer_id: UUID | None = None
+    environment_id: UUID | None = None
+    asset_id: UUID | None = None
     observed_at: AwareDatetime
     mode: Literal["collector", "agent"]
     observations: list[Observation] = Field(max_length=1000)
@@ -77,10 +80,16 @@ def verify_payload(envelope, public_key):
         raise HTTPException(422, detail="invalid_snapshot_payload") from exc
 
 
-def component_id(connection, customer_id, package_key):
+def component_id(connection, customer_id, package_key, name=None):
     components = model.components
+    if name is not None:
+        found = connection.execute(select(components.c.id).where(
+            components.c.customer_id == customer_id, func.lower(components.c.name) == name.lower(),
+        ).order_by(components.c.package_key).limit(1)).scalar_one_or_none()
+        if found is not None:
+            return found
     connection.execute(insert(components).values(
-        id=uuid4(), customer_id=customer_id, package_key=package_key, name=package_key,
+        id=uuid4(), customer_id=customer_id, package_key=package_key, name=name or package_key,
     ).on_conflict_do_nothing(index_elements=["customer_id", "package_key"]))
     return connection.execute(select(components.c.id).filter_by(
         customer_id=customer_id, package_key=package_key,
@@ -89,7 +98,7 @@ def component_id(connection, customer_id, package_key):
 
 @router.post("/inventory/snapshots", status_code=201, responses={200: {"description": "Already imported"}})
 def ingest(
-    response: Response, envelope: Envelope = Depends(read_envelope),
+    request: Request, response: Response, envelope: Envelope = Depends(read_envelope),
     credentials: HTTPAuthorizationCredentials | None = Depends(bearer),
     connection=Depends(transaction),
 ):
@@ -103,22 +112,21 @@ def ingest(
     if snapshot.mode != key.mode:
         raise HTTPException(403, detail="invalid_snapshot_mode")
     if snapshot.mode == "collector":
-        identity(credentials).require(snapshot.customer_id)
-    if (snapshot.customer_id, snapshot.environment_id, snapshot.asset_id) != (
-        key.customer_id, key.environment_id, key.asset_id,
-    ):
+        identity(request, credentials).require(key.customer_id)
+    claimed = (snapshot.customer_id, snapshot.environment_id, snapshot.asset_id)
+    if claimed != (None, None, None) and claimed != (key.customer_id, key.environment_id, key.asset_id):
         raise HTTPException(404, detail="scope_not_found")
     if snapshot.observed_at > datetime.now(UTC) + timedelta(minutes=5):
         raise HTTPException(422, detail="observation_in_future")
     digest = sha256(raw).hexdigest()
     journal = model.snapshots
     inserted = connection.execute(insert(journal).values(
-        customer_id=snapshot.customer_id, id=snapshot.snapshot_id,
+        customer_id=key.customer_id, id=snapshot.snapshot_id,
         key_id=key.key_id, digest=digest, payload=snapshot.model_dump(mode="json"),
     ).on_conflict_do_nothing().returning(journal.c.id)).scalar_one_or_none()
     if inserted is None:
         stored = connection.execute(select(journal.c.digest).filter_by(
-            customer_id=snapshot.customer_id, id=snapshot.snapshot_id,
+            customer_id=key.customer_id, id=snapshot.snapshot_id,
         )).scalar_one()
         if stored != digest:
             raise HTTPException(409, detail="snapshot_digest_conflict")
@@ -129,7 +137,7 @@ def ingest(
     # Consistent key order prevents concurrent snapshots from taking the component locks in reverse order.
     for entry in sorted(snapshot.observations, key=lambda item: (item.component_key, item.instance_key, item.version_type, item.raw_version, item.source)):
         record_evidence(connection, asset, Evidence(
-            component_id=component_id(connection, snapshot.customer_id, entry.component_key),
+            component_id=component_id(connection, key.customer_id, entry.component_key, entry.component_name),
             instance_key=entry.instance_key, kind=VersionKind(entry.version_type),
             raw_version=entry.raw_version, source=entry.source, observed_at=snapshot.observed_at,
         ))
