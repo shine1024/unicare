@@ -14,6 +14,7 @@ if [ "$(psql unicare "SELECT 1 FROM pg_database WHERE datname = '$DB'")" = 1 ]; 
     [ "$rows" = 0 ] || { echo "${DB}에 이미 데이터가 있어 가져오지 않습니다. 덮어쓰려면 먼저 백업 후 DB를 지우세요." >&2; exit 1; }
 fi
 if [ -z "${UNICARE_BACKUP_PASSWORD:-}" ]; then
+    [ -t 0 ] || { echo "암호를 입력받을 수 없습니다. 일반 터미널에서 실행하거나 UNICARE_BACKUP_PASSWORD를 지정하세요." >&2; exit 1; }
     stty -echo; printf '암호: '; read -r UNICARE_BACKUP_PASSWORD; stty echo; echo
 fi
 export UNICARE_BACKUP_PASSWORD

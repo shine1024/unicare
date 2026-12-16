@@ -8,6 +8,7 @@ DB="${UNICARE_POC_DB:-unicare_poc}"
 OUT="${1:-unicare-data-$(date +%Y%m%d).enc}"
 [ ! -e "$OUT" ] || { echo "${OUT} 파일이 이미 있습니다." >&2; exit 1; }
 if [ -z "${UNICARE_BACKUP_PASSWORD:-}" ]; then
+    [ -t 0 ] || { echo "암호를 입력받을 수 없습니다. 일반 터미널에서 실행하거나 UNICARE_BACKUP_PASSWORD를 지정하세요." >&2; exit 1; }
     stty -echo; printf '암호: '; read -r UNICARE_BACKUP_PASSWORD; printf '\n암호 확인: '; read -r again; stty echo; echo
     [ "$UNICARE_BACKUP_PASSWORD" = "$again" ] || { echo "암호가 서로 다릅니다." >&2; exit 1; }
 fi
