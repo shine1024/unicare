@@ -157,7 +157,7 @@ def confirm_collected(db, evidence):
 def with_names(table, actor):
     """Select ledger rows with the names people search by, limited to the actor's customer."""
     stmt = select(
-        *table.c, inv.customers.c.name.label("customer"), inv.projects.c.name.label("project"),
+        *table.c, inv.customers.c.name.label("customer"), inv.customers.c.internal, inv.projects.c.name.label("project"), inv.projects.c.delivery,
         inv.environments.c.name.label("environment"), inv.assets.c.name.label("asset"),
         inv.assets.c.asset_key, inv.components.c.name.label("component"),
     ).join(inv.customers, inv.customers.c.id == table.c.customer_id).join(

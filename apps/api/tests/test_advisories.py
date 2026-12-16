@@ -25,6 +25,7 @@ def test_judgement(version, expected):
 def test_uncertain_versions_are_never_cleared():
     assert judge(["21.0.13.1", "21.0.10"], RANGES, [])[0] == "unknown"
     assert judge(["21.0.10"], [], [])[0] == "unknown"
+    assert judge(["해당 없음"], RANGES, [])[0] == "not_affected"
     assert parse("11.0.0") == parse("11")
     assert same_version("A 21.0.13.1+2", "B C 21.0.13.1+2")
     assert not same_version("21.0.13.1+1", "21.0.13.1+2")

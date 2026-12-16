@@ -1,10 +1,4 @@
 import { useEffect, useState } from 'react'
-import {
-  createColumnHelper,
-  flexRender,
-  getCoreRowModel,
-  useReactTable,
-} from '@tanstack/react-table'
 
 import type { Section } from './navigation'
 import { AIDevelopment } from './ai-development'
@@ -15,20 +9,9 @@ type Approval = { id: string; subject_hash: string; dispatch_state: string; job_
 type Deployment = { id: string; state: string; release_id: string; environment_id: string; created_at: string }
 type Release = { id: string; commit_sha: string; digest: string; created_at: string }
 type Entity = { id: string; name: string }
-type Evidence = { id: string; raw_version: string; source: string; observed_at: string }
-type Version = { state: 'current' | 'conflicting' | 'stale' | 'missing'; evidence: Evidence[] }
-type VersionEntry = { component_id: string; installations: {
-  instance_key: string; differences: string[]; versions: Record<string, Version>
-}[] }
 type Page<T> = { items: T[]; next_cursor: string | null }
 type Result<T> = { key: string; rows: T[]; error: string }
-type TableRow = { component: string; instance: string; kind: string; version: Version }
 
-const labels: Record<string, string> = {
-  installed: '설치', running: '실행', declared: '선언',
-  resolved: '해결', deployed: '배포', standard: '표준',
-}
-const states = { current: '최신', conflicting: '상충', stale: '오래된 근거', missing: '근거 없음' }
 
 function useList<T>(path: string, refresh = 0) {
   const key = JSON.stringify([path, refresh])
@@ -66,23 +49,6 @@ function useList<T>(path: string, refresh = 0) {
   if (result.key === key) return { ...result, loading: false }
   return { rows: [], error: '', loading: Boolean(path) }
 }
-
-const column = createColumnHelper<TableRow>()
-const columns = [
-  column.accessor('component', { header: '컴포넌트' }),
-  column.accessor('instance', { header: '인스턴스' }),
-  column.accessor('kind', { header: '버전 유형', cell: ({ getValue }) => labels[getValue()] }),
-  column.accessor('version.state', { header: '상태', cell: ({ getValue }) => states[getValue()] }),
-  column.display({
-    id: 'evidence', header: '버전 및 근거',
-    cell: ({ row }) => <ul>{row.original.version.evidence.map(entry => (
-      <li key={entry.id}>
-        <strong>{entry.raw_version}</strong> · {entry.source} ·{' '}
-        <time dateTime={entry.observed_at}>{new Date(entry.observed_at).toLocaleString('ko-KR')}</time>
-      </li>
-    ))}</ul>,
-  }),
-]
 
 const selectStyle = 'w-full rounded-md border border-slate-300 bg-white px-2 py-1.5'
 
@@ -125,7 +91,7 @@ export function Inventory({ section }: {section: Section}) {
   const projects = useList<Entity>(customer && `customers/${customer}/projects`)
   const activeProject = selectedScope(projects.rows, selectedProject)
   const project = activeProject?.id ?? ''
-  const showAssets = section === 'assets' || section === 'components'
+  const showAssets = section === 'assets'
   const environments = useList<Entity>(showAssets && project ? `projects/${project}/environments` : '')
   const activeEnvironment = selectedScope(environments.rows, selectedEnvironment)
   const environment = activeEnvironment?.id ?? ''
@@ -136,24 +102,11 @@ export function Inventory({ section }: {section: Section}) {
   const deployments = useList<Deployment>(section === 'releases' && project ? `projects/${project}/synthetic-deployments` : '')
   const activeAsset = selectedScope(assets.rows, selectedAsset)
   const asset = activeAsset?.id ?? ''
-  const components = useList<Entity>(section === 'components' && customer ? `customers/${customer}/components` : '', refresh)
-  const versions = useList<VersionEntry>(asset && `assets/${asset}/versions`, refresh)
-  const error = [customers, projects, environments, services, assets, components, versions, approvals, releases, deployments].find(result => result.error)?.error
-  const names = new Map(components.rows.map(component => [component.id, component.name]))
-  const rows = versions.rows.flatMap(entry => entry.installations.flatMap(installation =>
-    Object.entries(installation.versions).map(([kind, version]) => ({
-      component: names.get(entry.component_id) ?? entry.component_id,
-      instance: installation.differences.includes('installed_vs_running')
-        ? `${installation.instance_key} (설치·실행 불일치)` : installation.instance_key,
-      kind,
-      version,
-    })),
-  ))
-  const table = useReactTable({ data: rows, columns, getCoreRowModel: getCoreRowModel() })
+  const error = [customers, projects, environments, services, assets, approvals, releases, deployments].find(result => result.error)?.error
 
   return (
     <section className="grid gap-4" aria-labelledby="scope">
-      <h2 id="scope">{section === 'components' ? '버전 근거 상세' : '작업 범위'}</h2>
+      <h2 id="scope">작업 범위</h2>
       {customers.loading && <p role="status">고객사 목록을 불러오는 중입니다.</p>}
       {!customers.loading && !customers.error && !customers.rows.length && <p>등록된 고객사가 없습니다.</p>}
       {customers.rows.length > 0 && <>
@@ -226,7 +179,7 @@ export function Inventory({ section }: {section: Section}) {
         <Button type="submit" disabled={uploading}>가져오기</Button>
         <p role="status">{uploadStatus}</p>
       </form>}
-      {!project && !['overview', 'projects', 'assets', 'components'].includes(section)
+      {!project && !['overview', 'projects', 'assets'].includes(section)
         && <p>먼저 고객사와 프로젝트를 선택하세요.</p>}
       {project && (riskKind || section === 'projects' || section === 'voc')
         && <Operations key={JSON.stringify([project, section])} project={project}
@@ -258,26 +211,6 @@ export function Inventory({ section }: {section: Section}) {
         </li>)}</ul>
       </>}
       {error && <p role="alert">{error}</p>}
-      {section === 'components' && versions.loading && <p role="status">버전 근거를 불러오는 중입니다.</p>}
-      {section === 'components' && asset && !versions.loading && !error && !rows.length && <p role="status">표시할 버전 근거가 없습니다.</p>}
-      {section === 'components' && !!rows.length && (
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-sm">
-            <thead>{table.getHeaderGroups().map(group => (
-              <tr key={group.id} className="bg-slate-100">{group.headers.map(header => (
-                <th key={header.id} scope="col" className="p-2">
-                  {flexRender(header.column.columnDef.header, header.getContext())}
-                </th>
-              ))}</tr>
-            ))}</thead>
-            <tbody>{table.getRowModel().rows.map(row => (
-              <tr key={row.id} className="border-b border-slate-200">{row.getVisibleCells().map(cell => (
-                <td key={cell.id} className="p-2">{flexRender(cell.column.columnDef.cell, cell.getContext())}</td>
-              ))}</tr>
-            ))}</tbody>
-          </table>
-        </div>
-      )}
     </section>
   )
 }

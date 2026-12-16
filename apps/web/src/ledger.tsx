@@ -3,7 +3,7 @@ import { request, requestAll } from './api'
 import { Button } from './components/ui/button'
 
 type Installed = { component_id: string; name: string; instance_key: string; versions: string[]; observed_at: string; sources: string[] }
-export type Place = { customer: string; project: string; environment: string; asset_key: string }
+export type Place = { customer: string; project: string; environment: string; asset_key: string; internal?: boolean; delivery?: string | null }
 type Row = Place & { id: string; internal: boolean; delivery: string | null; note: string | null; components: Installed[] }
 type Cell = { row: Row; item: Installed }
 export type Action = Place & {
@@ -25,11 +25,24 @@ export const input = 'w-full rounded-md border border-slate-300 bg-white px-2 py
 const day = (value: string) => new Date(value).toLocaleDateString('sv-SE')
 const matches = (query: string, ...values: (string | null)[]) =>
   query.toLowerCase().split(/\s+/).every(word => values.some(value => value?.toLowerCase().includes(word)))
-const byPlace = (a: Place, b: Place) => a.asset_key.localeCompare(b.asset_key, 'ko', { numeric: true })
+// Our own services (유니포스트) stay together at the top, then environment IDs in order.
+const byPlace = (a: Place, b: Place) => Number(!a.internal) - Number(!b.internal)
+  || a.asset_key.localeCompare(b.asset_key, 'ko', { numeric: true })
   || [a.customer, a.project, a.environment].join().localeCompare([b.customer, b.project, b.environment].join(), 'ko')
-// Imported services already start with the customer name.
-export const service = (place: { customer: string; project: string }) =>
-  place.project.startsWith(place.customer) ? place.project : `${place.customer} · ${place.project}`
+type Owned = { customer: string; project: string; internal?: boolean; delivery?: string | null }
+export const owner = (place: Owned) => place.internal ? '유니포스트' : place.customer
+// Imported service names repeat the customer and use local spellings ("A사 flow 젠킨스"); show the product only.
+export const product = (place: Owned) => {
+  const name = place.project.startsWith(place.customer) ? place.project.slice(place.customer.length).trim() : place.project
+  return name.replace(/^(유니\s*)?flow\b/i, 'UniFLOW').replace(/^UniFLOW 젠킨스/, '젠킨스').replace('젠킨스', 'Jenkins')
+    .replace(/^UniFLOW 패키지 \((.+)\)$/, 'UniFLOW 설치 패키지 · $1') || place.project
+}
+export const service = (place: Owned) => `${owner(place)} ${product(place)}`
+export const env = (name: string) => name === '운영' ? <strong>{name}</strong> : name
+export const OwnerCell = ({ place }: { place: Owned }) => <td className="wrap">{owner(place)}</td>
+// "UniFLOW / SaaS": how the service is delivered follows its name.
+export const ProductCell = ({ place, title }: { place: Owned; title?: string }) => <td className="wrap" title={title}>
+  {product(place)}{place.delivery && <span className="text-slate-500"> / {place.delivery.replace(/형$/, '')}</span>}</td>
 export const text = (form: FormData, name: string) => String(form.get(name) ?? '').trim()
 
 export function useLoad<T>(load: (signal: AbortSignal) => Promise<T>) {
@@ -105,11 +118,24 @@ export function EnvironmentTable() {
   const [query, setQuery] = useState('')
   const [owner, setOwner] = useState('')
   const [editing, setEditing] = useState<Cell | null>(null)
-  const rows = (data ?? []).filter(row => row.components.length)
-    .sort(byPlace)
+  const all = (data ?? []).filter(row => row.components.length).sort(byPlace)
+  // PKG-* rows are the zip packages we ship to customers, not running services.
+  const packages = all.filter(row => row.asset_key.startsWith('PKG-'))
+  const rows = all.filter(row => !row.asset_key.startsWith('PKG-'))
   const rank = (name: string) => (columnOrder.indexOf(name) + 1) || columnOrder.length + 1
-  const names = [...new Set(rows.flatMap(row => row.components.map(item => item.name)))]
+  const namesOf = (list: Row[]) => [...new Set(list.flatMap(row => row.components.map(item => item.name)))]
     .sort((a, b) => rank(a) - rank(b) || a.localeCompare(b, 'ko'))
+  const names = namesOf(rows)
+  // The package name already says Windows or Linux, so its OS column adds nothing.
+  const packageNames = namesOf(packages).filter(name => name !== 'OS')
+  const versions = (row: Row, columns: string[]) => columns.map(name => <td key={name}>
+    {row.components.filter(item => item.name === name).map(item => (
+      <button className={item.versions.join() === '해당 없음' ? 'version-cell absent' : 'version-cell'} key={`${item.component_id}:${item.instance_key}`} type="button"
+        title={`${day(item.observed_at)} 확인`} onClick={() => setEditing({ row, item })}>
+        {item.versions.join(' / ')}{item.versions.length > 1 && ' (확인 필요)'}
+      </button>
+    ))}
+  </td>)
   const shown = rows.filter(row => (!owner || (owner === 'internal') === row.internal)
     && matches(query, row.asset_key, row.customer, row.project, row.environment, row.delivery, row.note,
     ...row.components.flatMap(item => [item.name, ...item.versions])))
@@ -120,7 +146,7 @@ export function EnvironmentTable() {
       <div className="flex flex-wrap gap-2">
       <select className="rounded-md border border-slate-300 bg-white px-2 py-1.5" aria-label="구분" value={owner}
         onChange={event => setOwner(event.target.value)}>
-        <option value="">전체</option><option value="customer">고객 서비스</option><option value="internal">사내 서비스</option>
+        <option value="">전체</option><option value="customer">고객사</option><option value="internal">유니포스트</option>
       </select>
       <input className="rounded-md border border-slate-300 px-2 py-1.5" type="search" aria-label="환경 검색"
         placeholder="고객사·서비스·버전 검색" value={query} onChange={event => setQuery(event.target.value)} />
@@ -130,22 +156,26 @@ export function EnvironmentTable() {
     {!data && !error && <p role="status">환경 목록을 불러오는 중입니다.</p>}
     {data && !shown.length && <p>표시할 환경이 없습니다.</p>}
     {!!shown.length && <div className="overflow-x-auto"><table className="ledger-table">
-      <thead><tr>{['ID', '구분', '서비스', '환경', ...names, '최종 확인'].map(name => <th key={name} scope="col">{name}</th>)}</tr></thead>
+      <thead><tr>{['ID', '고객', '서비스', '환경', ...names, '최종 확인'].map(name => <th key={name} scope="col">{name}</th>)}</tr></thead>
       <tbody>{shown.map(row => <Fragment key={row.id}><tr>
-        <td>{row.asset_key}</td><td>{row.internal ? '사내' : '고객'}{row.delivery && ` · ${row.delivery}`}</td>
-        <td className="wrap" title={row.note ?? undefined}>{service(row)}</td><td>{row.environment}</td>
-        {names.map(name => <td key={name}>
-          {row.components.filter(item => item.name === name).map(item => (
-            <button className="version-cell" key={`${item.component_id}:${item.instance_key}`} type="button"
-              title={`${day(item.observed_at)} 확인`} onClick={() => setEditing({ row, item })}>
-              {item.versions.join(' / ')}{item.versions.length > 1 && ' (확인 필요)'}
-            </button>
-          ))}
-        </td>)}
+        <td>{row.asset_key}</td><OwnerCell place={row} />
+        <ProductCell place={row} title={row.note ?? undefined} /><td>{env(row.environment)}</td>
+        {versions(row, names)}
         <td><Checked row={row} /></td>
       </tr>
       </Fragment>)}</tbody>
     </table></div>}
+    {!!packages.length && <>
+      <h2 id="packages" className="mt-4">설치 패키지 ({packages.length})</h2>
+      <p className="-mt-2 text-sm">고객사에 설치할 때 쓰는 zip에 들어 있는 버전입니다. 취약점 판정과 조치도 서비스와 같이 적용됩니다.</p>
+      <div className="overflow-x-auto"><table className="ledger-table">
+        <thead><tr>{['ID', '패키지', ...packageNames, '최종 확인'].map(name => <th key={name} scope="col">{name}</th>)}</tr></thead>
+        <tbody>{packages.map(row => <tr key={row.id}>
+          <td>{row.asset_key}</td><td className="wrap" title={row.note ?? undefined}>{product(row)}</td>
+          {versions(row, packageNames)}<td><Checked row={row} /></td>
+        </tr>)}</tbody>
+      </table></div>
+    </>}
     {editing && <FormDialog title={`${editing.item.name} 버전 변경`} submitLabel="변경 기록" onClose={() => setEditing(null)}
       onSubmit={async form => {
         await request('version-changes', { method: 'POST', body: JSON.stringify({
@@ -257,10 +287,10 @@ export function Actions() {
           onChange={event => setOpenOnly(event.target.checked)} /> 미완료만 보기</label>
       </div>
       <div className="overflow-x-auto"><table className="ledger-table">
-        <thead><tr>{['취약점', 'ID', '서비스', '환경', '구성요소', '등록 당시 버전', '조치 버전', '담당자', '상태', '처리']
+        <thead><tr>{['취약점', 'ID', '고객', '서비스', '환경', '구성요소', '등록 당시 버전', '조치 버전', '담당자', '상태', '처리']
           .map(label => <th key={label} scope="col">{label}</th>)}</tr></thead>
         <tbody>{shown.map(action => <Fragment key={action.id}><tr>
-          <td>{action.advisory}</td><td>{action.asset_key}</td><td className="wrap">{service(action)}</td><td>{action.environment}</td>
+          <td>{action.advisory}</td><td>{action.asset_key}</td><OwnerCell place={action} /><ProductCell place={action} /><td>{env(action.environment)}</td>
           <td>{action.component}</td><td className="wrap">{action.before_version}</td><td className="wrap">{action.target_version ?? '-'}{action.applied_version &&
             <span className="cell-sub">적용 {action.applied_version} · {action.worker}</span>}</td>
           <td>{action.assignee ?? '-'}{action.due_on && <><br />{action.due_on}까지</>}</td>
@@ -280,10 +310,10 @@ export function Actions() {
       <h2 id="changes">버전 변경 이력</h2>
       {!data.changes.length && <p>기록된 변경이 없습니다.</p>}
       {!!data.changes.length && <div className="overflow-x-auto"><table className="ledger-table">
-        <thead><tr>{['변경일', 'ID', '서비스', '환경', '구성요소', '변경 전', '변경 후', '사유', '작업자', '검증 결과']
+        <thead><tr>{['변경일', 'ID', '고객', '서비스', '환경', '구성요소', '변경 전', '변경 후', '사유', '작업자', '검증 결과']
           .map(label => <th key={label} scope="col">{label}</th>)}</tr></thead>
         <tbody>{data.changes.map(change => <tr key={change.id}>
-          <td>{day(change.changed_at)}</td><td>{change.asset_key}</td><td className="wrap">{service(change)}</td><td>{change.environment}</td>
+          <td>{day(change.changed_at)}</td><td>{change.asset_key}</td><OwnerCell place={change} /><ProductCell place={change} /><td>{env(change.environment)}</td>
           <td>{change.component}</td><td className="wrap">{change.before_version}</td><td className="wrap">{change.after_version}</td>
           <td className="wrap">{change.reason}</td><td>{change.worker}</td><td className="wrap">{change.verification}</td>
         </tr>)}</tbody>

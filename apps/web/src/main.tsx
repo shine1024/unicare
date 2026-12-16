@@ -65,7 +65,7 @@ function App() {
       {section === 'components' && <EnvironmentTable />}
       {section === 'vulnerabilities' && <Advisories />}
       {section === 'actions' && <Actions />}
-      <div hidden={section in unavailable || ['overview', 'actions', 'vulnerabilities'].includes(section)}><Inventory section={section} /></div>
+      <div hidden={section in unavailable || ['overview', 'actions', 'vulnerabilities', 'components'].includes(section)}><Inventory section={section} /></div>
       </main>
     </div>
   )

@@ -126,6 +126,7 @@ section {
   cursor: pointer;
 }
 
+.version-cell.absent { color: #94a3b8; text-decoration: none; }
 .version-cell:hover { color: #175d53; text-decoration-style: solid; }
 
 .action-state {

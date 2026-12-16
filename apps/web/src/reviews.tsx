@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { AdvisoryFacts, AdvisoryForm, PlanFields, VerdictFields, order, readPlan, verdicts, type AdvisoryInput, type Check } from './advisories'
 import { request, requestAll } from './api'
 import { Button } from './components/ui/button'
-import { Field, FormDialog, input, service, text, useLoad, type Action } from './ledger'
+import { Field, FormDialog, input, OwnerCell, ProductCell, env, product, service, text, useLoad, type Action } from './ledger'
 
 type ResultPayload = { version: string; worker: string; verification: string | null; reason?: string }
 type Draft = {
@@ -139,10 +139,10 @@ function DraftCard({ draft, onDone }: { draft: Draft; onDone: () => void }) {
     {draft.kind === 'advisory' ? <>
       {!check.length ? <p>{draft.payload.component} 버전이 등록된 환경이 없습니다.</p>
         : check.some(row => row.verdict !== 'not_affected') && <div className="overflow-x-auto"><table className="ledger-table">
-        <thead><tr>{['판정', 'ID', '서비스', '환경', '현재 버전', '이유'].map(label => <th key={label} scope="col">{label}</th>)}</tr></thead>
+        <thead><tr>{['판정', 'ID', '고객', '서비스', '환경', '현재 버전', '이유'].map(label => <th key={label} scope="col">{label}</th>)}</tr></thead>
         <tbody>{check.filter(row => row.verdict !== 'not_affected').map(row => <tr key={`${row.asset_id}:${row.component_id}:${row.instance_key}`}>
           <td><span className="verdict" data-verdict={row.verdict}>{verdicts[row.verdict]}</span></td>
-          <td>{row.asset_key}</td><td>{service(row)}</td><td>{row.environment}</td><td>{row.versions.join(' / ')}</td><td>{row.reason}</td>
+          <td>{row.asset_key}</td><OwnerCell place={row} /><ProductCell place={row} /><td>{env(row.environment)}</td><td>{row.versions.join(' / ')}</td><td>{row.reason}</td>
         </tr>)}</tbody>
       </table></div>}
       <p className="text-sm">{order.map(verdict => `${verdicts[verdict]} ${check.filter(row => row.verdict === verdict).length}`).join(' · ')}</p>

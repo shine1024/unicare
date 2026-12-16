@@ -80,12 +80,15 @@ def verify_payload(envelope, public_key):
         raise HTTPException(422, detail="invalid_snapshot_payload") from exc
 
 
-def component_id(connection, customer_id, package_key, name=None):
-    components = model.components
+def component_id(connection, customer_id, asset_id, package_key, name=None):
+    components, evidence = model.components, model.version_evidence
     if name is not None:
+        # A customer may hold several components named JDK; prefer the one this asset already reports.
+        on_asset = select(evidence.c.id).where(
+            evidence.c.asset_id == asset_id, evidence.c.component_id == components.c.id).exists()
         found = connection.execute(select(components.c.id).where(
             components.c.customer_id == customer_id, func.lower(components.c.name) == name.lower(),
-        ).order_by(components.c.package_key).limit(1)).scalar_one_or_none()
+        ).order_by(on_asset.desc(), components.c.package_key).limit(1)).scalar_one_or_none()
         if found is not None:
             return found
     connection.execute(insert(components).values(
@@ -137,7 +140,7 @@ def ingest(
     # Consistent key order prevents concurrent snapshots from taking the component locks in reverse order.
     for entry in sorted(snapshot.observations, key=lambda item: (item.component_key, item.instance_key, item.version_type, item.raw_version, item.source)):
         record_evidence(connection, asset, Evidence(
-            component_id=component_id(connection, key.customer_id, entry.component_key, entry.component_name),
+            component_id=component_id(connection, key.customer_id, key.asset_id, entry.component_key, entry.component_name),
             instance_key=entry.instance_key, kind=VersionKind(entry.version_type),
             raw_version=entry.raw_version, source=entry.source, observed_at=snapshot.observed_at,
         ))

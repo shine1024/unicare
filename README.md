@@ -11,5 +11,6 @@
 | 기술과 합의 | [아키텍처](docs/ARCHITECTURE.md) · [업무 흐름도와 구현 현황](docs/WORKFLOWS.md) · [기술스택](docs/TECH_STACK.md) · [결정 기록](docs/DECISIONS.md) |
 | 구현 계약 | [데이터 모델](docs/DATA_MODEL.md) · [API](docs/API_SPEC.md) · [Orchestrator](docs/ORCHESTRATOR.md) |
 | 검증 기준 | [보안](docs/SECURITY.md) · [테스트 계획](docs/TEST_PLAN.md) |
+| 운영 | [백업과 PC 이관](docs/BACKUP_AND_MIGRATION.md) |
 
 초기 개발은 합성 데이터로 진행한다. 초기 서비스 운영 방식과 기존 Library 문서 대조 상태는 [결정 기록](docs/DECISIONS.md)에서 확인한다.

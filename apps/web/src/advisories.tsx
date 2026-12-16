@@ -1,7 +1,7 @@
 import { useCallback, useState } from 'react'
 import { request, requestAll } from './api'
 import { Button } from './components/ui/button'
-import { Field, FormDialog, input, service, states, text, useLoad, type Place } from './ledger'
+import { Field, FormDialog, input, OwnerCell, ProductCell, env, product, service, states, text, useLoad, type Place } from './ledger'
 
 type Range = { line: string; start: string | null; last?: string | null; fixed: string | null }
 export type AdvisoryInput = {
@@ -115,10 +115,10 @@ function AdvisoryDetail({ advisory }: { advisory: Advisory }) {
       {!!rows.length && <>
         <p>{order.map(verdict => `${verdicts[verdict]} ${rows.filter(row => row.verdict === verdict).length}`).join(' · ')}</p>
         <div className="overflow-x-auto"><table className="ledger-table">
-          <thead><tr>{['ID', '서비스', '환경', '현재 버전', '현재 판정', '이유', '조치 상태']
+          <thead><tr>{['ID', '고객', '서비스', '환경', '현재 버전', '현재 판정', '이유', '조치 상태']
             .map(label => <th key={label} scope="col">{label}</th>)}</tr></thead>
           <tbody>{rows.map(row => <tr key={rowKey(row)}>
-            <td>{row.asset_key}</td><td>{service(row)}</td><td>{row.environment}</td><td>{row.versions.join(' / ')}</td>
+            <td>{row.asset_key}</td><OwnerCell place={row} /><ProductCell place={row} /><td>{env(row.environment)}</td><td>{row.versions.join(' / ')}</td>
             <td><span className="verdict" data-verdict={row.verdict}>{verdicts[row.verdict]}</span></td><td>{row.reason}</td>
             <td>{row.state ? <span className="action-state" data-state={row.state}>{states[row.state]}</span> : '미확정'}</td>
           </tr>)}</tbody>

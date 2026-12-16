@@ -119,7 +119,7 @@ def assess(db, actor, advisory):
     rows = db.execute(select(
         current.c.asset_id, current.c.component_id, current.c.instance_key, current.c.versions,
         inv.assets.c.asset_key, inv.environments.c.name.label("environment"),
-        inv.projects.c.name.label("project"), inv.customers.c.name.label("customer"), inv.customers.c.internal,
+        inv.projects.c.name.label("project"), inv.projects.c.delivery, inv.customers.c.name.label("customer"), inv.customers.c.internal,
         actions.c.state, actions.c.before_version,
     ).join(inv.assets, inv.assets.c.id == current.c.asset_id).join(
         inv.environments, inv.environments.c.id == inv.assets.c.environment_id,

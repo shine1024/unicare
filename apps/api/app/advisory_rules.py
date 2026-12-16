@@ -44,7 +44,12 @@ def fixed_for(text, ranges):
     return matches[0].get("fixed") if len(matches) == 1 else None
 
 
+NOT_INSTALLED = "해당 없음"  # Recorded where a product is absent, e.g. no DB on a Jenkins server.
+
+
 def judge(versions, ranges, unaffected_lines):
+    if versions == [NOT_INSTALLED]:
+        return "not_affected", "설치되어 있지 않습니다."
     if len(versions) != 1:
         return "unknown", "현재 버전 기록이 서로 다릅니다."
     version = parse(versions[0])
